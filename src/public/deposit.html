@@ -175,7 +175,8 @@
     <script>
         if (window.Telegram?.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
         const params = new URLSearchParams(window.location.search);
-        const userId = params.get('userId') || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
+        const rawUid = (window.getBingoUserId ? window.getBingoUserId() : null) || params.get('userId') || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
+        const userId = (rawUid && rawUid !== '0') ? rawUid : null;
         const API_BASE = window.location.origin + '/api';
 
         function setAmount(v) { document.getElementById('amount').value = v; }
@@ -257,16 +258,26 @@
         }
 
         async function load() {
+            if (!userId) {
+                show('err', 'Session missing. Please reopen Deposit from the Telegram bot.');
+                return;
+            }
             try {
                 const [lobRes, reqRes] = await Promise.all([
                     fetch(`${API_BASE}/lobby/${userId}`),
                     fetch(`${API_BASE}/requests/${userId}`)
                 ]);
+                if (!lobRes.ok) {
+                    if (lobRes.status === 401 || lobRes.status === 403) {
+                        show('err', 'Session expired or unverified. Please reopen Deposit from Telegram.');
+                    }
+                    return;
+                }
                 const lob = await lobRes.json();
-                const requests = await reqRes.json();
-                document.getElementById('balance').textContent = parseFloat(lob.balance).toFixed(2);
+                const requests = reqRes.ok ? await reqRes.json() : [];
+                document.getElementById('balance').textContent = parseFloat(lob.balance || 0).toFixed(2);
 
-                const pending = requests.filter(r => r.type === 'deposit');
+                const pending = Array.isArray(requests) ? requests.filter(r => r.type === 'deposit') : [];
                 const card = document.getElementById('pending-card');
                 const list = document.getElementById('pending-list');
                 if (pending.length) {

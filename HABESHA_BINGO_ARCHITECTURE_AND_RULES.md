@@ -27,7 +27,7 @@ flowchart TD
 
     subgraph Data["Persistence Layer"]
         Prisma["Prisma ORM 7 (@prisma/adapter-pg)"]
-        Postgres[("PostgreSQL Database (Neon)")]
+        Postgres[("PostgreSQL Database")]
     end
 
     TG -->|Commands & WebApp Launch| Bot
@@ -51,10 +51,10 @@ flowchart TD
 - **Backend Runtime**: Node.js 22 LTS with TypeScript (`tsx`).
 - **Web & API Framework**: Express 5.
 - **Telegram Bot Framework**: `grammY` framework (supporting WebApp integration, inline menus, contact verification).
-- **ORM & Database**: Prisma ORM v7 with `@prisma/adapter-pg` driver adapter on PostgreSQL (Neon serverless cloud).
+- **ORM & Database**: Prisma ORM v7 with `@prisma/adapter-pg` driver adapter on PostgreSQL.
 - **Real-Time Transport**: Server-Sent Events (SSE) with clockwork broadcast ticks (low latency, zero client polling overhead).
 - **Frontend Architecture**: Mobile-responsive HTML5, CSS3 Glassmorphism, Vanilla JS WebApps (Telegram WebApp SDK ready).
-- **Deployment & Hosting**: Docker containerized on Render.com (`https://habesha-bingo-17p0.onrender.com`).
+- **Deployment & Hosting**: Self-hosted Linux server (Node.js / PM2 / Nginx or Docker).
 
 ---
 

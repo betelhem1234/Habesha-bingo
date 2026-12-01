@@ -1753,6 +1753,83 @@ bot.command('requests', async (ctx) => {
     await sendRequests(ctx, 0);
 });
 
+type TgNotifEntry = { c: number; m: number; p: number; t?: string };
+
+async function appendTgNotification(requestId: number, entry: TgNotifEntry) {
+    try {
+        const req = await prisma.transactionRequest.findUnique({
+            where: { id: requestId },
+            select: { tgNotifications: true }
+        });
+        let list: TgNotifEntry[] = [];
+        if (req?.tgNotifications) {
+            try { list = JSON.parse(req.tgNotifications); } catch {}
+        }
+        list.push(entry);
+        if (list.length > 12) list = list.slice(-12);
+        await prisma.transactionRequest.update({
+            where: { id: requestId },
+            data: { tgNotifications: JSON.stringify(list) }
+        });
+    } catch {}
+}
+
+async function sendRequestsPage(ctx: any, whereClause: any, offset: number, editHeader = false) {
+    const PAGE = 10;
+    const [requests, total] = await Promise.all([
+        prisma.transactionRequest.findMany({
+            where: whereClause,
+            orderBy: { createdAt: 'asc' },
+            skip: offset,
+            take: PAGE,
+            include: { user: { select: { firstName: true, username: true } } }
+        }),
+        prisma.transactionRequest.count({ where: whereClause })
+    ]);
+
+    if (requests.length === 0) {
+        if (editHeader) {
+            await ctx.answerCallbackQuery({ text: 'No more requests.', show_alert: true });
+        } else {
+            await ctx.reply("✅ No pending requests. All caught up!");
+        }
+        return;
+    }
+
+    const headerText = `📋 *Pending Requests (${total})*`;
+    if (editHeader) {
+        await ctx.answerCallbackQuery();
+        await ctx.editMessageText(headerText, { parse_mode: 'Markdown' });
+    } else {
+        await ctx.reply(headerText, { parse_mode: 'Markdown' });
+    }
+
+    for (const r of requests) {
+        const { text, kb } = renderRow(r);
+        const sent = await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+        if (sent?.chat?.id && sent?.message_id) {
+            await appendTgNotification(r.id, {
+                c: sent.chat.id,
+                m: sent.message_id,
+                p: 0,
+                t: stripHtml(text)
+            });
+        }
+    }
+
+    const page = Math.floor(offset / PAGE);
+    const totalPages = Math.max(1, Math.ceil(total / PAGE));
+    if (totalPages > 1) {
+        const kb = new InlineKeyboard();
+        const nav: any[] = [];
+        if (page > 0) nav.push({ text: '⬅️ Prev', callback_data: `req_page_${offset - PAGE}` });
+        nav.push({ text: `📄 ${page + 1}/${totalPages}`, callback_data: 'req_none' });
+        if ((page + 1) * PAGE < total) nav.push({ text: 'Next ➡️', callback_data: `req_page_${offset + PAGE}` });
+        kb.row(...nav);
+        await ctx.reply(`Page ${page + 1} of ${totalPages}`, { reply_markup: kb });
+    }
+}
+
 async function sendRequests(ctx: any, offset: number) {
     const callerId = ctx.from?.id;
     if (!callerId) return;
@@ -1762,41 +1839,8 @@ async function sendRequests(ctx: any, offset: number) {
         return ctx.reply("⛔ This command is admin-only.");
     }
 
-    const PAGE = 10;
     try {
-        const [requests, total] = await Promise.all([
-            prisma.transactionRequest.findMany({
-                where: whereClause,
-                orderBy: { createdAt: 'asc' },
-                skip: offset,
-                take: PAGE,
-                include: { user: { select: { firstName: true, username: true } } }
-            }),
-            prisma.transactionRequest.count({ where: whereClause })
-        ]);
-
-        if (requests.length === 0) {
-            return ctx.reply("✅ No pending requests. All caught up!");
-        }
-
-        await ctx.reply(`📋 *Pending Requests (${total})*`, { parse_mode: 'Markdown' });
-        for (const r of requests) {
-            const { text, kb } = renderRow(r);
-            await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
-        }
-
-        // Pagination hint
-        const page = Math.floor(offset / PAGE);
-        const totalPages = Math.max(1, Math.ceil(total / PAGE));
-        if (totalPages > 1) {
-            const kb = new InlineKeyboard();
-            const nav: any[] = [];
-            if (page > 0) nav.push({ text: '⬅️ Prev', callback_data: `req_page_${offset - PAGE}` });
-            nav.push({ text: `📄 ${page + 1}/${totalPages}`, callback_data: 'req_none' });
-            if ((page + 1) * PAGE < total) nav.push({ text: 'Next ➡️', callback_data: `req_page_${offset + PAGE}` });
-            kb.row(...nav);
-            await ctx.reply(`Page ${page + 1} of ${totalPages}`, { reply_markup: kb });
-        }
+        await sendRequestsPage(ctx, whereClause, offset, false);
     } catch (e) {
         console.error('sendRequests error', e);
         ctx.reply('⚠️ Failed to load requests.');
@@ -1814,7 +1858,7 @@ function renderRow(r: any) {
     const account = r.bankName ? ` · 🏦 ${r.bankName}` : '';
     const text =
         `${icon} <b>#${r.id}</b> ${isDep ? 'Deposit' : 'Withdraw'} · <b>${r.amount.toNumber()} Birr</b>\n` +
-        `👤 ${user?.firstName || 'Player'} (${uname}) · 🕒 ${time}${phone}${proof}${account}`;
+        `👤 ${escapeHtmlBot(user?.firstName || 'Player')} (${escapeHtmlBot(uname)}) · 🕒 ${time}${phone}${proof}${account}`;
 
     const kb = new InlineKeyboard()
         .text('✅ Approve', `req_approve_${r.id}`)
@@ -1834,36 +1878,7 @@ bot.callbackQuery(/^req_page_(\d+)$/, async (ctx) => {
     }
     const offset = parseInt(ctx.match[1], 10);
     try {
-        const [requests, total] = await Promise.all([
-            prisma.transactionRequest.findMany({
-                where: whereClause,
-                orderBy: { createdAt: 'asc' },
-                skip: offset,
-                take: 10,
-                include: { user: { select: { firstName: true, username: true } } }
-            }),
-            prisma.transactionRequest.count({ where: whereClause })
-        ]);
-        if (requests.length === 0) return ctx.answerCallbackQuery({ text: 'No more requests.', show_alert: true });
-
-        await ctx.answerCallbackQuery();
-        await ctx.editMessageText(`📋 *Pending Requests (${total})*`, { parse_mode: 'Markdown' });
-        for (const r of requests) {
-            const { text, kb } = renderRow(r);
-            await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
-        }
-
-        const page = Math.floor(offset / 10);
-        const totalPages = Math.max(1, Math.ceil(total / 10));
-        if (totalPages > 1) {
-            const kb = new InlineKeyboard();
-            const nav: any[] = [];
-            if (page > 0) nav.push({ text: '⬅️ Prev', callback_data: `req_page_${offset - 10}` });
-            nav.push({ text: `📄 ${page + 1}/${totalPages}`, callback_data: 'req_none' });
-            if ((page + 1) * 10 < total) nav.push({ text: 'Next ➡️', callback_data: `req_page_${offset + 10}` });
-            kb.row(...nav);
-            await ctx.reply(`Page ${page + 1} of ${totalPages}`, { reply_markup: kb });
-        }
+        await sendRequestsPage(ctx, whereClause, offset, true);
     } catch (e) {
         console.error('req_page error', e);
         await ctx.answerCallbackQuery({ text: 'Failed to load page.', show_alert: true });
@@ -1874,7 +1889,8 @@ export async function syncTelegramRequestNotification(
     requestId: number,
     newStatus: 'APPROVED' | 'REJECTED',
     actorName: string,
-    excludeChatId?: number
+    excludeChatId?: number,
+    excludeMessageId?: number
 ) {
     try {
         const req = await prisma.transactionRequest.findUnique({
@@ -1883,7 +1899,7 @@ export async function syncTelegramRequestNotification(
         });
         if (!req || !req.tgNotifications) return;
 
-        let notifications: Array<{ c: number; m: number; p: number; t?: string }> = [];
+        let notifications: TgNotifEntry[] = [];
         try {
             notifications = JSON.parse(req.tgNotifications);
         } catch {
@@ -1895,7 +1911,7 @@ export async function syncTelegramRequestNotification(
         const statusLabel = isApproved ? 'Approved' : 'Rejected';
 
         for (const notif of notifications) {
-            if (excludeChatId && notif.c === excludeChatId) continue;
+            if (excludeChatId && notif.c === excludeChatId && (!excludeMessageId || notif.m === excludeMessageId)) continue;
             try {
                 const baseText = notif.t
                     ? stripHtml(notif.t)
@@ -2093,7 +2109,7 @@ bot.callbackQuery(/^req_(approve|appr|reject|rej)_(\d+)$/, async (ctx) => {
             } else {
                 await ctx.editMessageText(newContent, { parse_mode: 'HTML', reply_markup: undefined }).catch(() => {});
             }
-            await syncTelegramRequestNotification(id, 'APPROVED', actorName, ctx.chat?.id);
+            await syncTelegramRequestNotification(id, 'APPROVED', actorName, ctx.chat?.id, msg?.message_id);
         } else {
             await prisma.transactionRequest.update({
                 where: { id },
@@ -2114,7 +2130,7 @@ bot.callbackQuery(/^req_(approve|appr|reject|rej)_(\d+)$/, async (ctx) => {
             } else {
                 await ctx.editMessageText(newContent, { parse_mode: 'HTML', reply_markup: undefined }).catch(() => {});
             }
-            await syncTelegramRequestNotification(id, 'REJECTED', actorName, ctx.chat?.id);
+            await syncTelegramRequestNotification(id, 'REJECTED', actorName, ctx.chat?.id, msg?.message_id);
         }
     } catch (e) {
         console.error('Handle request error', e);

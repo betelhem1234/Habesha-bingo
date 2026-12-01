@@ -243,8 +243,8 @@
         </div>
 
         <div class="actions">
-            <button class="btn deposit" onclick="window.location.href='/deposit.html?userId='+userId" data-i18n="btn_deposit">💳 Deposit</button>
-            <button class="btn withdraw" onclick="window.location.href='/withdraw.html?userId='+userId" data-i18n="btn_withdraw">⬆️ Withdraw</button>
+            <button class="btn deposit" onclick="go('deposit')" data-i18n="btn_deposit">💳 Deposit</button>
+            <button class="btn withdraw" onclick="go('withdraw')" data-i18n="btn_withdraw">⬆️ Withdraw</button>
         </div>
 
         <div class="panel">
@@ -283,11 +283,13 @@
     <script>
         if (window.Telegram?.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
         const params = new URLSearchParams(window.location.search);
-        const userId = params.get('userId') || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '0';
+        const userId = (window.getBingoUserId ? window.getBingoUserId() : null) || params.get('userId') || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || '0';
+        const token = (window.getBingoToken ? window.getBingoToken() : null) || params.get('token') || '';
         const API_BASE = window.location.origin + '/api';
 
         function go(page) {
-            window.location.href = `/${page}.html?userId=${userId}`;
+            const tokParam = token ? `&token=${encodeURIComponent(token)}` : '';
+            window.location.href = `/${page}.html?userId=${encodeURIComponent(userId)}${tokParam}`;
         }
 
         function goBack() {
@@ -307,13 +309,29 @@
         }
 
         async function load() {
+            if (!userId || userId === '0') {
+                document.getElementById('activity-list').innerHTML = '<div class="empty">⚠️ Session missing. Please open Wallet from the Telegram bot.</div>';
+                return;
+            }
             try {
                 const [lobRes, histRes] = await Promise.all([
                     fetch(`${API_BASE}/lobby/${userId}`),
                     fetch(`${API_BASE}/history/${userId}`)
                 ]);
+
+                if (!lobRes.ok) {
+                    const errData = await lobRes.json().catch(() => ({}));
+                    const el = document.getElementById('activity-list');
+                    if (lobRes.status === 401 || lobRes.status === 403) {
+                        el.innerHTML = '<div class="empty">⚠️ Session expired or unverified. Please close and reopen Wallet from Telegram.</div>';
+                    } else if (errData.error) {
+                        el.innerHTML = `<div class="empty">⚠️ ${errData.error}</div>`;
+                    }
+                    return;
+                }
+
                 const lob = await lobRes.json();
-                const history = await histRes.json();
+                const history = histRes.ok ? await histRes.json() : [];
 
                 const bal = parseFloat(lob.balance || 0);
                 const withVal = parseFloat(lob.withdrawableBalance || 0);
@@ -326,7 +344,7 @@
                 if (inPlayEl) inPlayEl.textContent = inPlay.toFixed(2);
 
                 const el = document.getElementById('activity-list');
-                if (!history.length) {
+                if (!Array.isArray(history) || !history.length) {
                     el.innerHTML = '<div class="empty">No activity yet</div>';
                     return;
                 }

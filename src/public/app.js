@@ -3743,7 +3743,7 @@ async function downloadDatabaseDump() {
     try {
         if (btn) btn.disabled = true;
         if (spinner) spinner.style.display = 'inline-block';
-        if (statusText) statusText.textContent = '⏳ Dumping Neon PostgreSQL database...';
+        if (statusText) statusText.textContent = '⏳ Dumping PostgreSQL database...';
 
         const res = await authFetch('/api/admin/database/dump');
 

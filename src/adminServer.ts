@@ -66,7 +66,7 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
         }
     }));
 
-    // 1. Health & monitoring endpoint (always accessible for UptimeRobot/Render)
+    // 1. Health & monitoring endpoint
     app.get('/healthz', (_req, res) => res.status(200).send('OK'));
     app.get('/api/health', async (_req, res) => {
         const mem = process.memoryUsage();
@@ -130,9 +130,11 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
         try {
             const u = await prisma.user.findUnique({ where: { id: userId } });
             const icon = type === 'deposit' ? '💳 DEPOSIT' : '⬆️ WITHDRAW';
+            const safeFirstName = String(u?.firstName || 'Player').replace(/[*_`[\]]/g, '');
+            const userHandle = u?.username ? `@\`${u.username}\`` : `ID: \`${userId}\``;
             const text =
                 `🔔 New **${icon}** request **#${id}**\n\n` +
-                `👤 ${u?.firstName || 'Player'} (@\`${u?.username || id}\`)\n` +
+                `👤 ${safeFirstName} (${userHandle})\n` +
                 `💰 Amount: *${amount} Birr*\n` +
                 (accountText ? `🏦 ${type === 'withdraw' ? 'Send to' : 'Paid to'}: *${accountText}*\n` : '') +
                 `\nTap below to approve or reject:`;
@@ -2012,7 +2014,15 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
         if (period && period !== 'all') {
             const { start, end } = getPeriodRange(period, startDate, endDate);
             if (start) {
-                where.createdAt = { gte: start, lte: end };
+                const dateCond = { createdAt: { gte: start, lte: end } };
+                // Keep all PENDING requests visible in the default 'today' dashboard view (matching /requests)
+                if (period === 'today' && (!status || status === 'ALL')) {
+                    where.OR = [{ status: 'PENDING' }, dateCond];
+                } else if (period === 'today' && status === 'PENDING') {
+                    // Show full pending backlog regardless of creation date
+                } else {
+                    where.createdAt = { gte: start, lte: end };
+                }
             }
         }
 

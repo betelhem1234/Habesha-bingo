@@ -170,7 +170,8 @@
     <script>
         if (window.Telegram?.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
         const params = new URLSearchParams(window.location.search);
-        const userId = params.get('userId') || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
+        const rawUid = (window.getBingoUserId ? window.getBingoUserId() : null) || params.get('userId') || window.Telegram?.WebApp?.initDataUnsafe?.user?.id || null;
+        const userId = (rawUid && rawUid !== '0') ? rawUid : null;
         const API_BASE = window.location.origin + '/api';
 
         let maxWithdrawable = 0;
@@ -228,13 +229,23 @@
         }
 
         async function load() {
+            if (!userId) {
+                show('err', 'Session missing. Please reopen Withdraw from the Telegram bot.');
+                return;
+            }
             try {
                 const [lobRes, reqRes] = await Promise.all([
                     fetch(`${API_BASE}/lobby/${userId}`),
                     fetch(`${API_BASE}/requests/${userId}`)
                 ]);
+                if (!lobRes.ok) {
+                    if (lobRes.status === 401 || lobRes.status === 403) {
+                        show('err', 'Session expired or unverified. Please reopen Withdraw from Telegram.');
+                    }
+                    return;
+                }
                 const lob = await lobRes.json();
-                const requests = await reqRes.json();
+                const requests = reqRes.ok ? await reqRes.json() : [];
                 const balNum = parseFloat(lob.balance || 0);
                 const withNum = parseFloat(lob.withdrawableBalance || 0);
                 const lockedNum = Math.max(0, balNum - withNum);
@@ -244,7 +255,7 @@
                 document.getElementById('locked-val').textContent = lockedNum.toFixed(2);
                 maxWithdrawable = withNum;
 
-                const pending = requests.filter(r => r.type === 'withdraw');
+                const pending = Array.isArray(requests) ? requests.filter(r => r.type === 'withdraw') : [];
                 const card = document.getElementById('pending-card');
                 const list = document.getElementById('pending-list');
                 if (pending.length) {

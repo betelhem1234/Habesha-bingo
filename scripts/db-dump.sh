@@ -22,9 +22,9 @@ BACKUP_DIR="backups"
 mkdir -p "${BACKUP_DIR}"
 
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-OUTPUT_FILE="${BACKUP_DIR}/neon_backup_${TIMESTAMP}.sql"
+OUTPUT_FILE="${BACKUP_DIR}/db_backup_${TIMESTAMP}.sql"
 
-echo "=== Neon PostgreSQL Database Dump ==="
+echo "=== PostgreSQL Database Dump ==="
 echo "Target file: ${OUTPUT_FILE}"
 
 pg_dump "${CLEAN_DB_URL}" \

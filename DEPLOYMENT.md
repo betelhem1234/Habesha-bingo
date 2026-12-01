@@ -1,148 +1,68 @@
-# Deployment & Ops Guide
+# Server Deployment & Operations Guide
 
-How the bot runs in the cloud, how to update it, and how to control everything.
+How to deploy and run Habesha Bingo on your own server (`bettasbet.com`) with local PostgreSQL.
 
-**Mental model**
+## 1. Server Requirements
 
-| Piece | Where it lives | What it does |
-|-------|---------------|--------------|
-| App (bot + admin site) | Render service `Habesha-bingo` | Runs the bot + web server. Stateless: restarts lose nothing except DB data if not stored in Postgres |
-| Database | Neon Postgres (`neondb`) | All persistent data (users, pools, stats, migrations) |
-| UptimeRobot | uptimerobot.com | Pings the site every 5 min so the free Render instance never falls asleep |
-| Code | GitHub: `betelhem1234/Habesha-bingo`, branch `main` | Source of truth; every push triggers a redeploy |
+- Node.js 22+
+- PostgreSQL 16+ (running locally on the server or accessible via `DATABASE_URL`)
+- `pm2` or `systemd` (or Docker) to keep the bot running
+- Nginx reverse proxy with HTTPS pointing your domain (`https://bettasbet.com`) to the app port (e.g. `3001` or `8080`)
 
-## Quick reference
-
-- App URL: https://habesha-bingo-17p0.onrender.com
-- Render service ID: `srv-db0kfiad0e5s73c1f690`
-- Neon dashboard: https://console.neon.tech (project `neondb`)
-
-## 1. Deploying your code (normal daily flow)
-
-1. Edit files under `src/`, `prisma/`, etc.
-2. Commit and push:
+## 2. Initial Setup / Clone
 
 ```bash
-git add -A
-git commit -m "my change"
-git push
+git clone <your-gitlab-repo-url>
+cd bingo-game
+npm ci
+npx prisma generate
 ```
 
-3. Render auto-deploys (autoDeploy is on). Every deploy does:
-   build image -> `prisma migrate deploy` -> start bot.
-4. Wait ~30-60 s; the bot is briefly offline during the deploy, then back.
+Create `.env` on the server (never commit `.env` to git):
 
-> **Known quirk:** right after a redeploy the new instance may log a one-time
-> `409 Conflict: terminated by other getUpdates request`. That is just the old
-> instance releasing the poll; Render auto-restarts the new one within a minute
-> and it takes over — nothing to fix.
+```env
+BOT_TOKEN=your_telegram_bot_token
+DATABASE_URL=postgresql://user:password@localhost:5432/bingo_db?schema=public
+ADMIN_USER_ID=your_telegram_user_id
+ADMIN_PASSWORD=your_strong_admin_password
+BINGO_APP_URL=https://bettasbet.com
+PORT=3001
+CHANNEL_URL=https://t.me/ethioBingoOne
+```
 
-### Force a clean deploy (fixes build-cache glitches)
-
-Use `./deploy.sh --clean` or on the Render dashboard:
-`play-with-me` service -> **Manual Deploy** -> **Clear build cache & deploy**.
-
-### Deploying a previous commit
-
-On the dashboard: `play-with-me` -> Manual Deploy -> paste commit hash.
-
-## 2. Controlling the app
-
-### Environment variables
-
-Render dashboard -> `play-with-me` -> **Environment**:
-
-| Variable | Purpose |
-|----------|---------|
-| `BOT_TOKEN` | Telegram bot token (currently the test bot `@BetysNewGamebot`) |
-| `DATABASE_URL` | Neon Postgres connection string (`sslmode=require`) |
-| `ADMIN_USER_ID` | Your Telegram user id (admin) |
-| `BINGO_APP_URL` | Public URL of the admin/web app |
-| `PORT` | Must stay `8080` (Render expects it) |
-
-Editing any value auto-triggers a redeploy. Secrets are never committed to git;
-they live only here (and in your local `.env`).
-
-### Logs
-
-- Dashboard: service -> **Logs**
-- Or CLI (from repo): `./logs.sh` (streams live) / `render logs -r srv-da8p9v4s728c73bsblmg`
-
-### Restart a hung bot
-
-Dashboard -> `play-with-me` -> **Manual Restart** (fastest fix).
-
-## 3. Controlling the database (Neon)
-
-The database is **not** on Render. Manage it at https://console.neon.tech:
-
-- **Browse data:** Neon dashboard -> **Tables**
-- **Run queries:** Neon dashboard -> **SQL Editor** (great for one-off fixes/tests)
-
-### Schema changes (the important workflow)
-
-Your PC cannot reach Neon directly, so you never run migrations from your machine.
-Instead, generate the migration SQL offline from the schema diff:
-
-1. Edit `prisma/schema.prisma`.
-2. Generate the SQL (no database connection needed):
+Apply database migrations:
 
 ```bash
-npx prisma migrate diff \
-  --from-migrations prisma/migrations \
-  --to-schema-datamodel prisma/schema.prisma \
-  --script
+npx prisma migrate deploy
 ```
 
-3. Save the output as `prisma/migrations/<timestamp>_<name>/migration.sql`
-   (new folder per change).
-4. Commit + push. Render runs `prisma migrate deploy` on the next deploy,
-   and the migration is applied to Neon automatically.
+## 3. Running & Updating on the Server
 
-Migration history lives in the repo and is version-controlled.
+Using PM2 (`ecosystem.config.js`):
 
-### Quick manual changes during development
+```bash
+pm2 start ecosystem.config.js
+pm2 save
+```
 
-If you just want to tweak data fast, use the Neon SQL Editor directly.
-Keep `prisma/schema.prisma` in sync with what you do there.
+After pushing updates to GitLab, pull and restart on the server:
 
-## 4. UptimeRobot (keep the free instance awake)
+```bash
+git pull
+npm ci
+npx prisma generate
+npx prisma migrate deploy
+pm2 restart bingo-bot
+```
 
-1. https://uptimerobot.com -> free sign-up (one-time)
-2. Add monitor -> type **HTTP(s)** -> URL `https://habesha-bingo-17p0.onrender.com`
-   -> interval **5 minutes**
-3. Save. It pings the site every 5 min so Render never sleeps (your PC staying
-   off is fine). Deploys are unaffected.
+> **Important:** A Telegram `BOT_TOKEN` can only be polled by **one** process/server at a time. Make sure no old server or local instance is running with the same production `BOT_TOKEN`, or Telegram will return `409 Conflict` and split updates between servers.
 
-## 5. Two environments (dev local, release cloud)
+## 4. Database Backups
 
-| | Local (your PC) | Cloud (Render) |
-|---|---|---|
-| Bot | `@MyBingoTestBot` | `@PlayMyBingoBot` |
-| Database | local Postgres | Neon (`neondb`) |
-| Started with | `bash run.sh` | `./deploy.sh "message"` |
-| Purpose | Develop and test changes | Released version testers use |
+- **1-Click Admin Dashboard Backup:** Open Admin Dashboard → **Controls** → **Download Database Backup**.
+- **CLI Backup:** Run `./scripts/db-dump.sh` to create a timestamped `.sql` dump in `backups/`.
 
-**Workflow**
-1. Develop and test locally using your test bot token in `.env`.
-2. When the change is good, release it: `./deploy.sh "my update"`.
-   `deploy.sh` verifies Render's `BOT_TOKEN` is `@PlayMyBingoBot` and aborts if
-   not, then pushes and waits for the cloud deploy.
-3. Players use **`@PlayMyBingoBot`**.
+## 5. Health Check
 
-Both bots run the same code and schema.
-
-> A bot token can only be polled by one process at a time. Never run the same
-> token locally and on Render together (the cloud is always `@PlayMyBingoBot`;
-> the local PC is your test bot).
-> systemd bot before running to avoid the 409 conflict.
-
-## 6. Helper scripts
-
-- `./deploy.sh` - checks Render's bot is `@BetysNewGamebot`, then commits/pushes
-  and waits for the auto-deploy (use `--clean` for a clear-cache deploy)
-- `./logs.sh` - stream live logs from the service
-
-Both need the Render API key in your environment (`RENDER_API_KEY`) or saved at
-`~/.render/api-key`. Run `cp` of your key to `~/.render/api-key` once to make
-them work everywhere.
+- `GET /healthz` returns `200 OK`.
+- `GET /api/health` returns JSON uptime, memory, database connectivity, and active room stats.
