@@ -3092,7 +3092,8 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
             settings,
             totalActiveBots,
             byRoom,
-            byFee
+            byFee,
+            activeTargets: gameRooms.botService.getActiveTargets()
         });
     });
 
