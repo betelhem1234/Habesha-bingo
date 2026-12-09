@@ -742,8 +742,27 @@
                                         <input type="number" id="bot-stake10-target" min="0" max="300" step="1" placeholder="20" oninput="markBotInputDirty('10')" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
                                     </div>
                                 </div>
+                                <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; align-items:flex-end;">
+                                    <div style="flex:1.2; min-width:130px;">
+                                        <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">TARGET MODE</label>
+                                        <select id="bot-stake10-autovary" onchange="toggleAutoVaryInputs(10); markBotInputDirty('10');" style="width:100%; padding:7px 10px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                            <option value="false">📌 Fixed Target</option>
+                                            <option value="true">🎲 Auto-Vary (Min–Max)</option>
+                                        </select>
+                                    </div>
+                                    <div id="bot-stake10-range-wrap" style="flex:1.5; min-width:160px; display:none; gap:8px;">
+                                        <div style="flex:1;">
+                                            <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MIN</label>
+                                            <input type="number" id="bot-stake10-min" min="0" max="300" step="1" placeholder="12" oninput="markBotInputDirty('10')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                        </div>
+                                        <div style="flex:1;">
+                                            <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MAX</label>
+                                            <input type="number" id="bot-stake10-max" min="0" max="300" step="1" placeholder="28" oninput="markBotInputDirty('10')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                        </div>
+                                    </div>
+                                </div>
                                 <div style="font-size:12px; color:#cbd5e1; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
-                                    <span>Active In Lobby: <strong id="bot-count-10" style="color:#facc15;">0</strong> bots</span>
+                                    <span>Active In Lobby: <strong id="bot-count-10" style="color:#facc15;">0</strong> bots <span id="bot-active-target-10" style="color:#94a3b8; font-size:11px;"></span></span>
                                 </div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                                     <button type="button" onclick="injectBots(5, 10)" class="action-btn-sm" style="background:rgba(250,204,21,0.15); border:1px solid rgba(250,204,21,0.35); color:#facc15; padding:5px 10px; border-radius:6px; cursor:pointer; font-weight:700; font-size:11px;">+ 5 Bots</button>
@@ -777,8 +796,27 @@
                                         <input type="number" id="bot-stake20-target" min="0" max="300" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
                                     </div>
                                 </div>
+                                <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; align-items:flex-end;">
+                                    <div style="flex:1.2; min-width:130px;">
+                                        <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">TARGET MODE</label>
+                                        <select id="bot-stake20-autovary" onchange="toggleAutoVaryInputs(20); markBotInputDirty('20');" style="width:100%; padding:7px 10px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                            <option value="false">📌 Fixed Target</option>
+                                            <option value="true">🎲 Auto-Vary (Min–Max)</option>
+                                        </select>
+                                    </div>
+                                    <div id="bot-stake20-range-wrap" style="flex:1.5; min-width:160px; display:none; gap:8px;">
+                                        <div style="flex:1;">
+                                            <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MIN</label>
+                                            <input type="number" id="bot-stake20-min" min="0" max="300" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                        </div>
+                                        <div style="flex:1;">
+                                            <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MAX</label>
+                                            <input type="number" id="bot-stake20-max" min="0" max="300" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                        </div>
+                                    </div>
+                                </div>
                                 <div style="font-size:12px; color:#cbd5e1; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
-                                    <span>Active In Lobby: <strong id="bot-count-20" style="color:#c084fc;">0</strong> bots</span>
+                                    <span>Active In Lobby: <strong id="bot-count-20" style="color:#c084fc;">0</strong> bots <span id="bot-active-target-20" style="color:#94a3b8; font-size:11px;"></span></span>
                                 </div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                                     <button type="button" onclick="injectBots(5, 20)" class="action-btn-sm" style="background:rgba(192,132,252,0.15); border:1px solid rgba(192,132,252,0.35); color:#c084fc; padding:5px 10px; border-radius:6px; cursor:pointer; font-weight:700; font-size:11px;">+ 5 Bots</button>

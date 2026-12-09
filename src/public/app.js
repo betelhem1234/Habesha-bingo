@@ -2505,8 +2505,22 @@ async function revertBotSettings(scope = 'all') {
     await fetchBotSettings(true);
 }
 
+function toggleAutoVaryInputs(fee) {
+    const sel = document.getElementById(`bot-stake${fee}-autovary`);
+    const wrap = document.getElementById(`bot-stake${fee}-range-wrap`);
+    const targetInput = document.getElementById(`bot-stake${fee}-target`);
+    const isVary = sel && sel.value === 'true';
+    if (wrap) wrap.style.display = isVary ? 'flex' : 'none';
+    if (targetInput) targetInput.style.opacity = isVary ? '0.55' : '1';
+}
+
 function attachBotInputListeners() {
-    const ids = ['bot-input-enabled', 'bot-stake10-enabled', 'bot-stake10-target', 'bot-stake20-enabled', 'bot-stake20-target', 'bot-input-join-pacing', 'bot-input-speed'];
+    const ids = [
+        'bot-input-enabled',
+        'bot-stake10-enabled', 'bot-stake10-target', 'bot-stake10-autovary', 'bot-stake10-min', 'bot-stake10-max',
+        'bot-stake20-enabled', 'bot-stake20-target', 'bot-stake20-autovary', 'bot-stake20-min', 'bot-stake20-max',
+        'bot-input-join-pacing', 'bot-input-speed'
+    ];
     ids.forEach(id => {
         const el = document.getElementById(id);
         if (el && !el.dataset.dirtyAttached) {
@@ -2532,8 +2546,14 @@ async function fetchBotSettings(force = false) {
 
         const s10EnabledSelect = document.getElementById('bot-stake10-enabled');
         const s10TargetInput = document.getElementById('bot-stake10-target');
+        const s10AutoVarySelect = document.getElementById('bot-stake10-autovary');
+        const s10MinInput = document.getElementById('bot-stake10-min');
+        const s10MaxInput = document.getElementById('bot-stake10-max');
         const s20EnabledSelect = document.getElementById('bot-stake20-enabled');
         const s20TargetInput = document.getElementById('bot-stake20-target');
+        const s20AutoVarySelect = document.getElementById('bot-stake20-autovary');
+        const s20MinInput = document.getElementById('bot-stake20-min');
+        const s20MaxInput = document.getElementById('bot-stake20-max');
 
         if (force || !botInputsDirty) {
             if (enabledSelect) enabledSelect.value = s.enabled ? 'true' : 'false';
@@ -2542,11 +2562,20 @@ async function fetchBotSettings(force = false) {
                 const s10Val = s.stake10Target !== undefined ? s.stake10Target : (s.targetPlayers !== undefined ? s.targetPlayers : 20);
                 s10TargetInput.value = s10Val;
             }
+            if (s10AutoVarySelect) s10AutoVarySelect.value = s.stake10AutoVary ? 'true' : 'false';
+            if (s10MinInput) s10MinInput.value = s.stake10MinTarget !== undefined ? s.stake10MinTarget : 12;
+            if (s10MaxInput) s10MaxInput.value = s.stake10MaxTarget !== undefined ? s.stake10MaxTarget : 28;
+            toggleAutoVaryInputs(10);
+
             if (s20EnabledSelect) s20EnabledSelect.value = s.stake20Enabled ? 'true' : 'false';
             if (s20TargetInput) {
                 const s20Val = s.stake20Target !== undefined ? s.stake20Target : 0;
                 s20TargetInput.value = s20Val;
             }
+            if (s20AutoVarySelect) s20AutoVarySelect.value = s.stake20AutoVary ? 'true' : 'false';
+            if (s20MinInput) s20MinInput.value = s.stake20MinTarget !== undefined ? s.stake20MinTarget : 0;
+            if (s20MaxInput) s20MaxInput.value = s.stake20MaxTarget !== undefined ? s.stake20MaxTarget : 0;
+            toggleAutoVaryInputs(20);
 
             const joinPacingSelect = document.getElementById('bot-input-join-pacing');
             if (joinPacingSelect) {
@@ -2577,6 +2606,10 @@ async function fetchBotSettings(force = false) {
         const byFee = data.byFee || {};
         setText('bot-count-10', (byFee['10'] || 0).toLocaleString());
         setText('bot-count-20', (byFee['20'] || 0).toLocaleString());
+
+        const activeTargets = data.activeTargets || {};
+        setText('bot-active-target-10', s.stake10AutoVary && activeTargets['10-1'] !== undefined ? `(Round Target: ${activeTargets['10-1']})` : '');
+        setText('bot-active-target-20', s.stake20AutoVary && activeTargets['20-1'] !== undefined ? `(Round Target: ${activeTargets['20-1']})` : '');
     } catch (e) {
         console.error('Failed to load bot settings:', e);
     }
@@ -2591,8 +2624,21 @@ async function saveBotSettings(stakeTarget = 'all') {
 
     const stake10Enabled = s10El ? s10El.value === 'true' : true;
     const stake10Target = s10TgtEl && s10TgtEl.value !== '' ? Math.max(0, parseInt(s10TgtEl.value, 10) || 0) : 20;
+    const s10VaryEl = document.getElementById('bot-stake10-autovary');
+    const s10MinEl = document.getElementById('bot-stake10-min');
+    const s10MaxEl = document.getElementById('bot-stake10-max');
+    const stake10AutoVary = s10VaryEl ? s10VaryEl.value === 'true' : false;
+    const stake10MinTarget = s10MinEl && s10MinEl.value !== '' ? Math.max(0, parseInt(s10MinEl.value, 10) || 0) : 12;
+    const stake10MaxTarget = s10MaxEl && s10MaxEl.value !== '' ? Math.max(stake10MinTarget, parseInt(s10MaxEl.value, 10) || 0) : 28;
+
     const stake20Enabled = s20El ? s20El.value === 'true' : false;
     const stake20Target = s20TgtEl && s20TgtEl.value !== '' ? Math.max(0, parseInt(s20TgtEl.value, 10) || 0) : 0;
+    const s20VaryEl = document.getElementById('bot-stake20-autovary');
+    const s20MinEl = document.getElementById('bot-stake20-min');
+    const s20MaxEl = document.getElementById('bot-stake20-max');
+    const stake20AutoVary = s20VaryEl ? s20VaryEl.value === 'true' : false;
+    const stake20MinTarget = s20MinEl && s20MinEl.value !== '' ? Math.max(0, parseInt(s20MinEl.value, 10) || 0) : 0;
+    const stake20MaxTarget = s20MaxEl && s20MaxEl.value !== '' ? Math.max(stake20MinTarget, parseInt(s20MaxEl.value, 10) || 0) : 0;
 
     const joinPacing = document.getElementById('bot-input-join-pacing') ? document.getElementById('bot-input-join-pacing').value : 'dynamic';
     const speed = document.getElementById('bot-input-speed').value;
@@ -2629,8 +2675,14 @@ async function saveBotSettings(stakeTarget = 'all') {
                 enabled,
                 stake10Enabled,
                 stake10Target,
+                stake10AutoVary,
+                stake10MinTarget,
+                stake10MaxTarget,
                 stake20Enabled,
                 stake20Target,
+                stake20AutoVary,
+                stake20MinTarget,
+                stake20MaxTarget,
                 targetPlayers: stake10Target,
                 botReactionMinMs,
                 botReactionMaxMs,

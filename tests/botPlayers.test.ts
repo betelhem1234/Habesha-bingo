@@ -728,4 +728,49 @@ describe('Virtual Players (Bot System) Test Suite', () => {
         assert.strictEqual(botService.isStakeEnabled(10), false);
         assert.strictEqual(botService.isStakeEnabled(20), false);
     });
+
+    test('Auto-Vary picks full-range bot target within [min, max] per round and respects fixed mode when off', () => {
+        botService.updateSettings({
+            enabled: true,
+            stake10Enabled: true,
+            stake10Target: 20,
+            stake10AutoVary: false,
+            stake10MinTarget: 12,
+            stake10MaxTarget: 28,
+            stake20Enabled: true,
+            stake20Target: 10,
+            stake20AutoVary: false,
+            stake20MinTarget: 5,
+            stake20MaxTarget: 15
+        });
+
+        // Fixed mode: always returns static target
+        assert.strictEqual(botService.computeNextRoomTarget(10, 1), 20);
+        assert.strictEqual(botService.getStakeTarget(10, 1), 20);
+        assert.deepStrictEqual(botService.getActiveTargets(), {});
+
+        // Enable Auto-Vary on Stake 10 only
+        botService.updateSettings({ stake10AutoVary: true });
+        const targets: number[] = [];
+        for (let i = 0; i < 20; i++) {
+            const t = botService.computeNextRoomTarget(10, 1);
+            assert.ok(t >= 12 && t <= 28, `Target ${t} must stay within [12, 28]`);
+            assert.strictEqual(botService.getStakeTarget(10, 1), t);
+            if (targets.length > 0) {
+                const prev = targets[targets.length - 1];
+                assert.notStrictEqual(t, prev, 'Consecutive rounds should vary when min < max');
+            }
+            targets.push(t);
+        }
+
+        // Stake 20 remains fixed and unaffected
+        assert.strictEqual(botService.computeNextRoomTarget(20, 1), 10);
+        assert.strictEqual(botService.getActiveTargets()['10-1'], targets[targets.length - 1]);
+        assert.strictEqual(botService.getActiveTargets()['20-1'], undefined);
+
+        // Turning Auto-Vary back OFF clears active target and restores static target
+        botService.updateSettings({ stake10AutoVary: false });
+        assert.strictEqual(botService.getStakeTarget(10, 1), 20);
+        assert.strictEqual(botService.getActiveTargets()['10-1'], undefined);
+    });
 });

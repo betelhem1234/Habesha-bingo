@@ -1,6 +1,6 @@
 {
   "callerVoice": "female",
-  "minCallToWin": 16,
+  "minCallToWin": 17,
   "newUserBonus": 20,
   "referralBonus": 10,
   "depositBonusEnabled": true,
@@ -22,16 +22,22 @@
   "botSettings": {
     "enabled": true,
     "stake10Enabled": true,
-    "stake10Target": 300,
+    "stake10Target": 32,
     "stake20Enabled": false,
     "stake20Target": 0,
-    "targetPlayers": 300,
+    "targetPlayers": 32,
     "botReactionMinMs": 1800,
     "botReactionMaxMs": 3200,
     "joinPacing": "dynamic",
     "enabledRooms": [
       10,
       20
-    ]
+    ],
+    "stake10AutoVary": true,
+    "stake10MinTarget": 20,
+    "stake10MaxTarget": 30,
+    "stake20AutoVary": false,
+    "stake20MinTarget": 0,
+    "stake20MaxTarget": 5
   }
 }

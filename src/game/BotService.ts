@@ -8,8 +8,14 @@ export interface BotSettings {
     enabled: boolean;
     stake10Enabled: boolean;
     stake10Target: number;
+    stake10AutoVary?: boolean;
+    stake10MinTarget?: number;
+    stake10MaxTarget?: number;
     stake20Enabled: boolean;
     stake20Target: number;
+    stake20AutoVary?: boolean;
+    stake20MinTarget?: number;
+    stake20MaxTarget?: number;
     targetPlayers: number;
     botReactionMinMs: number;
     botReactionMaxMs: number;
@@ -311,8 +317,14 @@ export class BotService {
         enabled: true,
         stake10Enabled: true,
         stake10Target: 20,
+        stake10AutoVary: false,
+        stake10MinTarget: 12,
+        stake10MaxTarget: 28,
         stake20Enabled: false,
         stake20Target: 0,
+        stake20AutoVary: false,
+        stake20MinTarget: 0,
+        stake20MaxTarget: 0,
         targetPlayers: 20,
         botReactionMinMs: 1800,
         botReactionMaxMs: 3200,
@@ -323,6 +335,7 @@ export class BotService {
     private settingsFilePath = path.join(process.cwd(), 'data', 'settings.json');
     private fillTimeouts: Map<string, NodeJS.Timeout> = new Map();
     private winTimeouts: Map<string, NodeJS.Timeout[]> = new Map();
+    private activeRoomTargets: Map<string, number> = new Map();
     private nextBotIndex = 0;
 
     constructor() {
@@ -345,14 +358,23 @@ export class BotService {
                     ? Math.max(0, stored.targetPlayers)
                     : s10Target;
 
+                const s10Range = this.clampRange(stored.stake10MinTarget, stored.stake10MaxTarget, Math.max(0, s10Target - 5), Math.min(300, s10Target + 5));
+                const s20Range = this.clampRange(stored.stake20MinTarget, stored.stake20MaxTarget, Math.max(0, s20Target - 5), Math.min(300, s20Target + 5));
+
                 this.settings = {
                     ...this.settings,
                     ...stored,
                     enabled: stored.enabled !== undefined ? !!stored.enabled : true,
                     stake10Enabled: stored.stake10Enabled !== undefined ? !!stored.stake10Enabled : true,
                     stake10Target: s10Target,
+                    stake10AutoVary: !!stored.stake10AutoVary,
+                    stake10MinTarget: s10Range.min,
+                    stake10MaxTarget: s10Range.max,
                     stake20Enabled: stored.stake20Enabled !== undefined ? !!stored.stake20Enabled : false,
                     stake20Target: s20Target,
+                    stake20AutoVary: !!stored.stake20AutoVary,
+                    stake20MinTarget: s20Range.min,
+                    stake20MaxTarget: s20Range.max,
                     targetPlayers: targetPlayers,
                     botReactionMinMs: Number(stored.botReactionMinMs) || 1800,
                     botReactionMaxMs: Number(stored.botReactionMaxMs) || 3200,
@@ -388,10 +410,81 @@ export class BotService {
         return this.settings.enabledRooms.includes(fee);
     }
 
-    public getStakeTarget(fee: number): number {
+    private clampRange(minVal: unknown, maxVal: unknown, fallbackMin: number, fallbackMax: number): { min: number; max: number } {
+        const rawMin = typeof minVal === 'number' && !isNaN(minVal) ? minVal : fallbackMin;
+        const rawMax = typeof maxVal === 'number' && !isNaN(maxVal) ? maxVal : fallbackMax;
+        const min = Math.max(0, Math.min(300, Math.round(rawMin)));
+        const max = Math.max(min, Math.min(300, Math.round(rawMax)));
+        return { min, max };
+    }
+
+    public isAutoVaryEnabled(fee: number): boolean {
+        if (fee === 10) return !!this.settings.stake10AutoVary;
+        if (fee === 20) return !!this.settings.stake20AutoVary;
+        return false;
+    }
+
+    public getAutoVaryRange(fee: number): { min: number; max: number } {
+        if (fee === 10) {
+            return this.clampRange(this.settings.stake10MinTarget, this.settings.stake10MaxTarget, 12, 28);
+        }
+        if (fee === 20) {
+            return this.clampRange(this.settings.stake20MinTarget, this.settings.stake20MaxTarget, 0, 0);
+        }
+        const staticTarget = this.getStaticStakeTarget(fee);
+        return { min: staticTarget, max: staticTarget };
+    }
+
+    private getStaticStakeTarget(fee: number): number {
         if (fee === 10) return typeof this.settings.stake10Target === 'number' ? this.settings.stake10Target : this.settings.targetPlayers;
         if (fee === 20) return typeof this.settings.stake20Target === 'number' ? this.settings.stake20Target : this.settings.targetPlayers;
         return this.settings.targetPlayers;
+    }
+
+    public getStakeTarget(fee: number, room?: number): number {
+        if (room !== undefined && this.isAutoVaryEnabled(fee)) {
+            const active = this.activeRoomTargets.get(this.getRoomKey(fee, room));
+            if (active !== undefined) return active;
+        }
+        return this.getStaticStakeTarget(fee);
+    }
+
+    /**
+     * Computes and stores the next round's bot target for a room by picking a random number
+     * across the full [min, max] range (avoiding repeating the previous round when min < max).
+     */
+    public computeNextRoomTarget(fee: number, room: number): number {
+        const key = this.getRoomKey(fee, room);
+        if (!this.isAutoVaryEnabled(fee)) {
+            this.activeRoomTargets.delete(key);
+            return this.getStaticStakeTarget(fee);
+        }
+
+        const { min, max } = this.getAutoVaryRange(fee);
+        if (min >= max) {
+            this.activeRoomTargets.set(key, min);
+            return min;
+        }
+
+        const prev = this.activeRoomTargets.get(key);
+        const span = max - min + 1;
+        let next = min + Math.floor(Math.random() * span);
+        if (prev !== undefined && next === prev) {
+            // Pick a different value in [min, max] so consecutive rounds always vary
+            const offset = 1 + Math.floor(Math.random() * (span - 1));
+            next = min + ((next - min + offset) % span);
+        }
+
+        this.activeRoomTargets.set(key, next);
+        return next;
+    }
+
+    public getActiveTargets(): Record<string, number> {
+        const result: Record<string, number> = {};
+        for (const [key, val] of this.activeRoomTargets.entries()) {
+            result[key.replace('_', '-')] = val;
+        }
+        return result;
     }
 
     public cancelFillTimeoutsForFee(fee: number) {
@@ -422,6 +515,24 @@ export class BotService {
         if (partial.stake10Target !== undefined) {
             this.settings.stake10Target = Math.max(0, Math.min(300, Number(partial.stake10Target) || 0));
         }
+        if (partial.stake10AutoVary !== undefined) {
+            this.settings.stake10AutoVary = !!partial.stake10AutoVary;
+            if (!this.settings.stake10AutoVary) {
+                for (const key of this.activeRoomTargets.keys()) {
+                    if (key.startsWith('10_')) this.activeRoomTargets.delete(key);
+                }
+            }
+        }
+        if (partial.stake10MinTarget !== undefined || partial.stake10MaxTarget !== undefined) {
+            const range = this.clampRange(
+                partial.stake10MinTarget !== undefined ? Number(partial.stake10MinTarget) : this.settings.stake10MinTarget,
+                partial.stake10MaxTarget !== undefined ? Number(partial.stake10MaxTarget) : this.settings.stake10MaxTarget,
+                this.settings.stake10MinTarget ?? 12,
+                this.settings.stake10MaxTarget ?? 28
+            );
+            this.settings.stake10MinTarget = range.min;
+            this.settings.stake10MaxTarget = range.max;
+        }
         if (partial.stake20Enabled !== undefined) {
             this.settings.stake20Enabled = !!partial.stake20Enabled;
             if (!this.settings.stake20Enabled) {
@@ -430,6 +541,24 @@ export class BotService {
         }
         if (partial.stake20Target !== undefined) {
             this.settings.stake20Target = Math.max(0, Math.min(300, Number(partial.stake20Target) || 0));
+        }
+        if (partial.stake20AutoVary !== undefined) {
+            this.settings.stake20AutoVary = !!partial.stake20AutoVary;
+            if (!this.settings.stake20AutoVary) {
+                for (const key of this.activeRoomTargets.keys()) {
+                    if (key.startsWith('20_')) this.activeRoomTargets.delete(key);
+                }
+            }
+        }
+        if (partial.stake20MinTarget !== undefined || partial.stake20MaxTarget !== undefined) {
+            const range = this.clampRange(
+                partial.stake20MinTarget !== undefined ? Number(partial.stake20MinTarget) : this.settings.stake20MinTarget,
+                partial.stake20MaxTarget !== undefined ? Number(partial.stake20MaxTarget) : this.settings.stake20MaxTarget,
+                this.settings.stake20MinTarget ?? 0,
+                this.settings.stake20MaxTarget ?? 0
+            );
+            this.settings.stake20MinTarget = range.min;
+            this.settings.stake20MaxTarget = range.max;
         }
         if (partial.targetPlayers !== undefined && partial.targetPlayers >= 0 && partial.targetPlayers <= 300) {
             this.settings.targetPlayers = Number(partial.targetPlayers);
@@ -590,7 +719,10 @@ export class BotService {
      */
     public async onLobbyOpened(gm: GameManager, fee: number, room: number) {
         if (!this.isStakeEnabled(fee)) return;
-        const target = this.getStakeTarget(fee);
+        const target = this.computeNextRoomTarget(fee, room);
+        if (this.isAutoVaryEnabled(fee)) {
+            console.log(`[BotService] 🎲 Auto-Vary target for ${fee}B room ${room}: ${target} bots`);
+        }
         if (target <= 0) return;
         if (gm.state !== 'WAITING') return;
 
@@ -627,7 +759,7 @@ export class BotService {
         }
 
         if (!this.isStakeEnabled(fee)) return;
-        const target = this.getStakeTarget(fee);
+        const target = this.getStakeTarget(fee, room);
         if (target <= 0) return;
         if (gm.state !== 'WAITING') return;
 
@@ -662,7 +794,7 @@ export class BotService {
         const timer = setTimeout(async () => {
             this.fillTimeouts.delete(key);
             const currentBots = gm.players.filter(p => p.isBot).length;
-            if (gm.state === 'WAITING' && this.isStakeEnabled(fee) && currentBots < this.getStakeTarget(fee)) {
+            if (gm.state === 'WAITING' && this.isStakeEnabled(fee) && currentBots < this.getStakeTarget(fee, room)) {
                 const added = await this.addSingleBot(gm, fee);
                 if (added) {
                     this.onRoomUpdated(gm, fee, room);
