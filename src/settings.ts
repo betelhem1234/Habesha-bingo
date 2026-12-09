@@ -4,11 +4,18 @@ import { getSystemSettingDb, setSystemSettingDb, getAllSystemSettingsDb } from '
 
 const SETTINGS_PATH = path.join(process.cwd(), 'data', 'settings.json');
 
+export interface DepositBonusTier {
+    minAmount: number;
+    bonusAmount: number;
+}
+
 export interface SystemSettingsState {
     callerVoice: 'male' | 'female';
     minCallToWin: number;
     newUserBonus: number;
     referralBonus: number;
+    depositBonusEnabled: boolean;
+    depositBonusTiers: DepositBonusTier[];
     botSettings?: any;
     boardShuffleSeed: number;
     autoReshuffle: 'off' | 'every_game' | 'every_5' | 'every_10';
@@ -17,11 +24,34 @@ export interface SystemSettingsState {
     winnerSelection: 'natural' | 'real_players' | 'house';
 }
 
+const DEFAULT_DEPOSIT_BONUS_TIERS: DepositBonusTier[] = [
+    { minAmount: 500, bonusAmount: 100 },
+    { minAmount: 1000, bonusAmount: 200 }
+];
+
+function normalizeDepositBonusTiers(raw: any): DepositBonusTier[] {
+    if (!Array.isArray(raw)) return [];
+    const byMin = new Map<number, number>();
+    for (const item of raw) {
+        if (!item || typeof item !== 'object') continue;
+        const minAmount = Math.floor(Number(item.minAmount));
+        const bonusAmount = Math.floor(Number(item.bonusAmount));
+        if (!isNaN(minAmount) && minAmount > 0 && !isNaN(bonusAmount) && bonusAmount >= 0) {
+            byMin.set(minAmount, bonusAmount);
+        }
+    }
+    return Array.from(byMin.entries())
+        .map(([minAmount, bonusAmount]) => ({ minAmount, bonusAmount }))
+        .sort((a, b) => a.minAmount - b.minAmount);
+}
+
 const state: SystemSettingsState = {
     callerVoice: 'male',
     minCallToWin: 15,
     newUserBonus: 10,
     referralBonus: 5,
+    depositBonusEnabled: true,
+    depositBonusTiers: [...DEFAULT_DEPOSIT_BONUS_TIERS],
     boardShuffleSeed: 0,
     autoReshuffle: 'off',
     gamesSinceLastShuffle: 0,
@@ -63,6 +93,12 @@ function bootstrapFromFile() {
             }
             if (typeof data.referralBonus === 'number' && data.referralBonus >= 0) {
                 state.referralBonus = Math.floor(data.referralBonus);
+            }
+            if (typeof data.depositBonusEnabled === 'boolean') {
+                state.depositBonusEnabled = data.depositBonusEnabled;
+            }
+            if (Array.isArray(data.depositBonusTiers)) {
+                state.depositBonusTiers = normalizeDepositBonusTiers(data.depositBonusTiers);
             }
             if (data.botSettings && typeof data.botSettings === 'object') {
                 state.botSettings = { ...state.botSettings, ...data.botSettings };
@@ -120,6 +156,17 @@ export async function initSettingsFromDb() {
         if (dbSettings.referralBonus) {
             const val = parseInt(dbSettings.referralBonus, 10);
             if (!isNaN(val) && val >= 0) state.referralBonus = val;
+        }
+        if (dbSettings.depositBonusEnabled !== undefined) {
+            state.depositBonusEnabled = dbSettings.depositBonusEnabled === 'true';
+        }
+        if (dbSettings.depositBonusTiers) {
+            try {
+                const parsed = JSON.parse(dbSettings.depositBonusTiers);
+                if (Array.isArray(parsed)) {
+                    state.depositBonusTiers = normalizeDepositBonusTiers(parsed);
+                }
+            } catch {}
         }
         if (dbSettings.botSettings) {
             try {
@@ -208,6 +255,37 @@ export function setBonusSettings(newUserBonus: number, referralBonus: number): {
     setSystemSettingDb('referralBonus', String(state.referralBonus)).catch(err => console.error('[Settings] DB error saving referralBonus:', err));
 
     return { newUserBonus: state.newUserBonus, referralBonus: state.referralBonus };
+}
+
+export function getDepositBonusConfig(): { enabled: boolean; tiers: DepositBonusTier[] } {
+    return {
+        enabled: state.depositBonusEnabled,
+        tiers: state.depositBonusTiers.map(t => ({ ...t }))
+    };
+}
+
+export function setDepositBonusConfig(
+    enabled: boolean,
+    tiers: Array<{ minAmount: number; bonusAmount: number }>
+): { enabled: boolean; tiers: DepositBonusTier[] } {
+    if (!Array.isArray(tiers)) {
+        throw new Error('Invalid depositBonusTiers: must be an array');
+    }
+    const normalized = normalizeDepositBonusTiers(tiers);
+    state.depositBonusEnabled = Boolean(enabled);
+    state.depositBonusTiers = normalized;
+
+    if (!isTestMode()) {
+        persistToFile();
+        setSystemSettingDb('depositBonusEnabled', String(state.depositBonusEnabled)).catch(err =>
+            console.error('[Settings] DB error saving depositBonusEnabled:', err)
+        );
+        setSystemSettingDb('depositBonusTiers', JSON.stringify(state.depositBonusTiers)).catch(err =>
+            console.error('[Settings] DB error saving depositBonusTiers:', err)
+        );
+    }
+
+    return getDepositBonusConfig();
 }
 
 export function getBotSettings(): any {

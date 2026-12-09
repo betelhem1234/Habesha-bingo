@@ -81,6 +81,8 @@ async function refreshCurrentTabData() {
             await Promise.allSettled([
                 fetchCallerVoice(),
                 fetchBonusSettings(),
+                fetchDepositBonusTiers(),
+                fetchPromoCampaigns(),
                 fetchWinCallThreshold(),
                 fetchWinnerSelection(),
                 fetchBotSettings(),
@@ -365,6 +367,8 @@ async function refreshAllData() {
         fetchRequests(),
         fetchCallerVoice(),
         fetchBonusSettings(),
+        fetchDepositBonusTiers(),
+        fetchPromoCampaigns(),
         fetchWinCallThreshold(),
         fetchWinnerSelection(),
         fetchBotSettings(),
@@ -1752,6 +1756,343 @@ async function saveBonusSettings() {
         if (statusEl) {
             statusEl.textContent = '❌ Failed to save bonus settings.';
             statusEl.style.color = '#ef4444';
+        }
+    }
+}
+
+// ----------------------------------------------------
+// Tiered Deposit Bonus & Scheduled Promo Campaigns
+// ----------------------------------------------------
+let depositTiersDirty = false;
+let currentDepositTiers = [];
+let promoCampaignsCache = [];
+let activePromoBroadcastId = null;
+
+function markDepositTiersDirty() {
+    depositTiersDirty = true;
+    const el = document.getElementById('deposit-tiers-save-status');
+    if (el) {
+        el.textContent = '● Unsaved changes — click Save Deposit Tiers';
+        el.style.color = '#facc15';
+    }
+}
+
+function renderDepositBonusTiers(tiers) {
+    const list = document.getElementById('deposit-tiers-list');
+    if (!list) return;
+    if (!Array.isArray(tiers) || tiers.length === 0) {
+        list.innerHTML = '<div style="color:#94a3b8; font-size:12px;">No deposit bonus tiers configured. Click "+ Add Tier" to create one.</div>';
+        return;
+    }
+    list.innerHTML = tiers.map((t, idx) => `
+        <div class="deposit-tier-row" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:rgba(0,0,0,0.25); padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.08);">
+            <div style="flex:1; min-width:140px;">
+                <label style="display:block; font-size:10px; color:#94a3b8; margin-bottom:2px; font-weight:700;">MIN DEPOSIT (BIRR)</label>
+                <input type="number" class="tier-min-input" min="1" step="1" value="${Number(t.minAmount || 0)}" oninput="markDepositTiersDirty()" style="width:100%; padding:7px 10px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
+            </div>
+            <div style="flex:1; min-width:140px;">
+                <label style="display:block; font-size:10px; color:#94a3b8; margin-bottom:2px; font-weight:700;">FIXED BONUS (BIRR)</label>
+                <input type="number" class="tier-bonus-input" min="0" step="1" value="${Number(t.bonusAmount || 0)}" oninput="markDepositTiersDirty()" style="width:100%; padding:7px 10px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#4ade80; font-size:13px; font-weight:700; box-sizing:border-box;">
+            </div>
+            <button type="button" onclick="removeDepositBonusTierRow(${idx})" class="action-btn-sm" style="margin-top:14px; padding:7px 10px; background:rgba(239,68,68,0.2); border:1px solid rgba(239,68,68,0.4); color:#f87171; border-radius:6px; cursor:pointer;" title="Remove tier">🗑</button>
+        </div>
+    `).join('');
+}
+
+function readDepositBonusTierRowsFromDom() {
+    const rows = document.querySelectorAll('#deposit-tiers-list .deposit-tier-row');
+    const tiers = [];
+    rows.forEach(row => {
+        const minVal = parseInt(row.querySelector('.tier-min-input')?.value || '', 10);
+        const bonusVal = parseInt(row.querySelector('.tier-bonus-input')?.value || '', 10);
+        if (!isNaN(minVal) && minVal > 0 && !isNaN(bonusVal) && bonusVal >= 0) {
+            tiers.push({ minAmount: minVal, bonusAmount: bonusVal });
+        }
+    });
+    return tiers;
+}
+
+function addDepositBonusTierRow() {
+    currentDepositTiers = readDepositBonusTierRowsFromDom();
+    const lastMin = currentDepositTiers.length > 0 ? currentDepositTiers[currentDepositTiers.length - 1].minAmount : 0;
+    currentDepositTiers.push({ minAmount: lastMin ? lastMin + 500 : 500, bonusAmount: 100 });
+    markDepositTiersDirty();
+    renderDepositBonusTiers(currentDepositTiers);
+}
+
+function removeDepositBonusTierRow(idx) {
+    currentDepositTiers = readDepositBonusTierRowsFromDom();
+    currentDepositTiers.splice(idx, 1);
+    markDepositTiersDirty();
+    renderDepositBonusTiers(currentDepositTiers);
+}
+
+async function fetchDepositBonusTiers(force = false) {
+    try {
+        const res = await authFetch('/api/admin/deposit-bonus-tiers');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.success) return;
+        if (force || !depositTiersDirty) {
+            const enabledEl = document.getElementById('deposit-bonus-enabled');
+            if (enabledEl) enabledEl.value = data.enabled ? 'true' : 'false';
+            currentDepositTiers = Array.isArray(data.tiers) ? data.tiers : [];
+            renderDepositBonusTiers(currentDepositTiers);
+        }
+    } catch (e) {
+        console.error('Error fetching deposit bonus tiers:', e);
+    }
+}
+
+async function revertDepositBonusTiers() {
+    depositTiersDirty = false;
+    const statusEl = document.getElementById('deposit-tiers-save-status');
+    if (statusEl) {
+        statusEl.textContent = '↺ Reverted to active server values';
+        statusEl.style.color = '#94a3b8';
+        setTimeout(() => { if (statusEl && !depositTiersDirty) statusEl.textContent = ''; }, 3000);
+    }
+    await fetchDepositBonusTiers(true);
+}
+
+async function saveDepositBonusTiers() {
+    const enabledEl = document.getElementById('deposit-bonus-enabled');
+    const statusEl = document.getElementById('deposit-tiers-save-status');
+    const enabled = enabledEl ? enabledEl.value === 'true' : true;
+    const tiers = readDepositBonusTierRowsFromDom();
+
+    if (statusEl) {
+        statusEl.textContent = '⏳ Saving...';
+        statusEl.style.color = '#38bdf8';
+    }
+    try {
+        const res = await authFetch('/api/admin/deposit-bonus-tiers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled, tiers })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            depositTiersDirty = false;
+            currentDepositTiers = data.tiers || [];
+            renderDepositBonusTiers(currentDepositTiers);
+            if (statusEl) {
+                statusEl.textContent = `✅ Saved (${currentDepositTiers.length} tier${currentDepositTiers.length === 1 ? '' : 's'})`;
+                statusEl.style.color = '#4ade80';
+                setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
+            }
+        } else if (statusEl) {
+            statusEl.textContent = `❌ ${data.msg || 'Save failed'}`;
+            statusEl.style.color = '#ef4444';
+        }
+    } catch (e) {
+        if (statusEl) {
+            statusEl.textContent = '❌ Failed to save deposit bonus tiers.';
+            statusEl.style.color = '#ef4444';
+        }
+    }
+}
+
+function formatPromoTimestamp(iso) {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleString('en-US', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    });
+}
+
+async function fetchPromoCampaigns() {
+    try {
+        const res = await authFetch('/api/admin/promo-campaigns');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.success) return;
+        promoCampaignsCache = Array.isArray(data.campaigns) ? data.campaigns : [];
+        renderPromoCampaigns();
+    } catch (e) {
+        console.error('Error fetching promo campaigns:', e);
+    }
+}
+
+function renderPromoCampaigns() {
+    const tbody = document.getElementById('promo-campaigns-tbody');
+    if (!tbody) return;
+    if (!promoCampaignsCache.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:12px;">No scheduled join-game campaigns yet.</td></tr>';
+        return;
+    }
+    const now = Date.now();
+    tbody.innerHTML = promoCampaignsCache.map(c => {
+        const startMs = new Date(c.startsAt).getTime();
+        const endMs = new Date(c.endsAt).getTime();
+        const isLive = c.isActive && now >= startMs && now <= endMs;
+        const statusBadge = !c.isActive
+            ? '<span style="color:#94a3b8; font-weight:700; font-size:11px;">⏸ Paused</span>'
+            : isLive
+                ? '<span style="color:#4ade80; font-weight:700; font-size:11px;">🟢 LIVE NOW</span>'
+                : now < startMs
+                    ? '<span style="color:#38bdf8; font-weight:700; font-size:11px;">🕒 Scheduled</span>'
+                    : '<span style="color:#64748b; font-weight:700; font-size:11px;">⏹ Ended</span>';
+
+        const stakeLabel = c.stakeFilter ? `${c.stakeFilter} Birr` : 'All Stakes';
+        return `
+            <tr>
+                <td><strong>${escapeHtml(c.title)}</strong></td>
+                <td><strong style="color:#4ade80;">+${c.bonusAmount} Birr</strong></td>
+                <td>${stakeLabel}</td>
+                <td style="font-size:11px; color:#cbd5e1; white-space:nowrap;">${formatPromoTimestamp(c.startsAt)}<br>→ ${formatPromoTimestamp(c.endsAt)}</td>
+                <td><strong>${c.claimsCount || 0}</strong></td>
+                <td>${statusBadge}</td>
+                <td style="white-space:nowrap;">
+                    <button type="button" onclick="openPromoBroadcast(${c.id})" class="action-btn-sm" style="background:rgba(236,72,153,0.2); border:1px solid rgba(236,72,153,0.45); color:#f472b6; margin-right:4px;" title="Broadcast to all players">📣</button>
+                    <button type="button" onclick="togglePromoCampaign(${c.id})" class="action-btn-sm" style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#cbd5e1; margin-right:4px;">${c.isActive ? 'Pause' : 'Enable'}</button>
+                    <button type="button" onclick="deletePromoCampaign(${c.id})" class="action-btn-sm" style="background:rgba(239,68,68,0.2); border:1px solid rgba(239,68,68,0.4); color:#f87171;">🗑</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+async function createPromoCampaign() {
+    const titleEl = document.getElementById('promo-title');
+    const bonusEl = document.getElementById('promo-bonus');
+    const stakeEl = document.getElementById('promo-stake');
+    const startEl = document.getElementById('promo-start');
+    const endEl = document.getElementById('promo-end');
+    const statusEl = document.getElementById('promo-campaign-status');
+
+    const title = (titleEl?.value || '').trim();
+    const bonusAmount = Number(bonusEl?.value || 0);
+    const stakeFilter = stakeEl?.value ? Number(stakeEl.value) : null;
+    const startVal = startEl?.value || '';
+    const endVal = endEl?.value || '';
+
+    if (!title || isNaN(bonusAmount) || bonusAmount <= 0 || !startVal || !endVal) {
+        if (statusEl) {
+            statusEl.textContent = '❌ Fill in title, bonus amount, start, and end timestamps.';
+            statusEl.style.color = '#ef4444';
+        }
+        return;
+    }
+
+    const startsAt = new Date(startVal).toISOString();
+    const endsAt = new Date(endVal).toISOString();
+    if (new Date(endsAt) <= new Date(startsAt)) {
+        if (statusEl) {
+            statusEl.textContent = '❌ End timestamp must be after start timestamp.';
+            statusEl.style.color = '#ef4444';
+        }
+        return;
+    }
+
+    if (statusEl) {
+        statusEl.textContent = '⏳ Creating...';
+        statusEl.style.color = '#38bdf8';
+    }
+    try {
+        const res = await authFetch('/api/admin/promo-campaigns', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, bonusAmount, stakeFilter, startsAt, endsAt })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            if (titleEl) titleEl.value = '';
+            if (bonusEl) bonusEl.value = '';
+            if (statusEl) {
+                statusEl.textContent = '✅ Campaign created!';
+                statusEl.style.color = '#4ade80';
+                setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 4000);
+            }
+            await fetchPromoCampaigns();
+        } else if (statusEl) {
+            statusEl.textContent = `❌ ${data.msg || 'Create failed'}`;
+            statusEl.style.color = '#ef4444';
+        }
+    } catch (e) {
+        if (statusEl) {
+            statusEl.textContent = '❌ Network error creating campaign.';
+            statusEl.style.color = '#ef4444';
+        }
+    }
+}
+
+async function togglePromoCampaign(id) {
+    try {
+        const res = await authFetch(`/api/admin/promo-campaigns/${id}/toggle`, { method: 'PATCH' });
+        if (res.ok) await fetchPromoCampaigns();
+    } catch (e) {}
+}
+
+async function deletePromoCampaign(id) {
+    if (!confirm('Delete this promo campaign?')) return;
+    try {
+        const res = await authFetch(`/api/admin/promo-campaigns/${id}`, { method: 'DELETE' });
+        if (res.ok) await fetchPromoCampaigns();
+    } catch (e) {}
+}
+
+function openPromoBroadcast(id) {
+    const c = promoCampaignsCache.find(x => x.id === id);
+    if (!c) return;
+    activePromoBroadcastId = id;
+    const box = document.getElementById('promo-broadcast-box');
+    const txt = document.getElementById('promo-broadcast-text');
+    const stakeNote = c.stakeFilter ? ` (${c.stakeFilter} Birr Room)` : '';
+    if (txt) {
+        txt.value =
+            `🎁 *${c.title}*${stakeNote}\n\n` +
+            `Join the game between *${formatPromoTimestamp(c.startsAt)}* and *${formatPromoTimestamp(c.endsAt)}* to get a *${c.bonusAmount} Birr Bonus*!\n` +
+            `⚡ _One-time bonus per player during this event window._`;
+    }
+    if (box) box.style.display = 'block';
+}
+
+function closePromoBroadcast() {
+    activePromoBroadcastId = null;
+    const box = document.getElementById('promo-broadcast-box');
+    if (box) box.style.display = 'none';
+}
+
+async function sendPromoBroadcast() {
+    if (!activePromoBroadcastId) return;
+    const btn = document.getElementById('btn-send-promo-broadcast');
+    const txt = document.getElementById('promo-broadcast-text');
+    const statusEl = document.getElementById('promo-campaign-status');
+    const message = (txt?.value || '').trim();
+    if (!message) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Sending...';
+    }
+    try {
+        const res = await authFetch(`/api/admin/promo-campaigns/${activePromoBroadcastId}/broadcast`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            closePromoBroadcast();
+            if (statusEl) {
+                statusEl.textContent = `✅ Broadcast sent to ${data.sent}/${data.totalUsers} players!`;
+                statusEl.style.color = '#4ade80';
+                setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 5000);
+            }
+        } else {
+            alert(data.msg || 'Broadcast failed.');
+        }
+    } catch (e) {
+        alert('Network error sending broadcast.');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = '🚀 Send Broadcast';
         }
     }
 }
@@ -3430,6 +3771,19 @@ window.fetchBonusSettings = fetchBonusSettings;
 window.saveBonusSettings = saveBonusSettings;
 window.markBonusInputDirty = markBonusInputDirty;
 window.revertBonusSettings = revertBonusSettings;
+window.markDepositTiersDirty = markDepositTiersDirty;
+window.addDepositBonusTierRow = addDepositBonusTierRow;
+window.removeDepositBonusTierRow = removeDepositBonusTierRow;
+window.fetchDepositBonusTiers = fetchDepositBonusTiers;
+window.saveDepositBonusTiers = saveDepositBonusTiers;
+window.revertDepositBonusTiers = revertDepositBonusTiers;
+window.fetchPromoCampaigns = fetchPromoCampaigns;
+window.createPromoCampaign = createPromoCampaign;
+window.togglePromoCampaign = togglePromoCampaign;
+window.deletePromoCampaign = deletePromoCampaign;
+window.openPromoBroadcast = openPromoBroadcast;
+window.closePromoBroadcast = closePromoBroadcast;
+window.sendPromoBroadcast = sendPromoBroadcast;
 window.fetchWinCallThreshold = fetchWinCallThreshold;
 window.saveWinCallThreshold = saveWinCallThreshold;
 window.applyWinCallPreset = applyWinCallPreset;

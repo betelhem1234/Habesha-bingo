@@ -3,9 +3,20 @@
   "minCallToWin": 16,
   "newUserBonus": 20,
   "referralBonus": 10,
+  "depositBonusEnabled": true,
+  "depositBonusTiers": [
+    {
+      "minAmount": 500,
+      "bonusAmount": 0
+    },
+    {
+      "minAmount": 1000,
+      "bonusAmount": 0
+    }
+  ],
   "boardShuffleSeed": 1782369303,
   "autoReshuffle": "off",
-  "gamesSinceLastShuffle": 1744,
+  "gamesSinceLastShuffle": 1934,
   "lastReshuffledAt": "2026-11-18T03:31:16.767Z",
   "winnerSelection": "house",
   "botSettings": {

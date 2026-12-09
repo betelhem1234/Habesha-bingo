@@ -26,5 +26,6 @@ SELECT id, type, amount, status FROM "TransactionRequest";
 # Database backup dumps
 backups/
 *.sql
+!prisma/migrations/**/*.sql
 
 .pg_data/

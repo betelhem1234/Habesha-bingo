@@ -613,6 +613,100 @@
                         </div>
                     </div>
 
+                    <!-- Tiered Deposit Bonus Settings Card -->
+                    <div class="stat-card" style="grid-column: 1 / -1; background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(34, 197, 94, 0.35);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <h3 style="color:#4ade80; font-size:1.05rem; margin:0;">💳 Deposit Bonus Tiers (Fixed Amount on Approval)</h3>
+                                <select id="deposit-bonus-enabled" onchange="markDepositTiersDirty()" style="padding:4px 10px; border-radius:8px; border:1px solid rgba(34,197,94,0.4); background:rgba(0,0,0,0.4); color:#fff; font-size:12px; font-weight:700;">
+                                    <option value="true">🟢 Enabled</option>
+                                    <option value="false">🔴 Disabled</option>
+                                </select>
+                            </div>
+                            <span id="deposit-tiers-save-status" style="font-size:12px; font-weight:600;"></span>
+                        </div>
+                        <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">
+                            When a deposit is approved, players receive the highest matching fixed bonus in non-withdrawable <strong>bonus</strong> funds (played first; only game winnings are withdrawable). E.g. 500 → 100 and 1000 → 200 means 700 gets 100 and 1700 gets 200.
+                        </p>
+                        <div id="deposit-tiers-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                            <button type="button" onclick="addDepositBonusTierRow()" class="action-btn-sm" style="margin:0; padding:8px 14px; background:rgba(56,189,248,0.18); border:1px solid rgba(56,189,248,0.4); color:#38bdf8; border-radius:8px; cursor:pointer; font-weight:700;">➕ Add Tier</button>
+                            <button type="button" onclick="saveDepositBonusTiers()" class="btn-primary" style="margin:0; padding:9px 20px; background:linear-gradient(135deg, #16a34a, #15803d); border:none; cursor:pointer; font-weight:700; border-radius:8px; box-shadow:0 4px 12px rgba(22,163,74,0.3);">💾 Save Deposit Tiers</button>
+                            <button type="button" onclick="revertDepositBonusTiers()" class="action-btn-sm" style="margin:0; padding:9px 14px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#cbd5e1; border-radius:8px; cursor:pointer; font-weight:600;">↺ Revert</button>
+                        </div>
+                    </div>
+
+                    <!-- Scheduled Stake-Join Event Bonus Campaigns Card -->
+                    <div class="stat-card" style="grid-column: 1 / -1; background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(236, 72, 153, 0.35);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+                            <h3 style="color:#f472b6; font-size:1.05rem; margin:0;">🎉 Scheduled Join-Game Event Bonus (Time Window + 1-Time Claim)</h3>
+                            <span id="promo-campaign-status" style="font-size:12px; font-weight:600;"></span>
+                        </div>
+                        <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">
+                            Schedule a standard timestamp window and broadcast it. Players selecting a stake during the active window receive the bonus immediately (so 0-balance players see it before picking a cartela) and can claim it <strong>only once</strong> per campaign even if they leave and rejoin.
+                        </p>
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:12px; align-items:end;">
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">EVENT TITLE</label>
+                                <input type="text" id="promo-title" placeholder="Monday Happy Hour" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#fff; font-size:13px; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">BONUS AMOUNT (BIRR)</label>
+                                <input type="number" id="promo-bonus" min="1" step="1" placeholder="50" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">STAKE FILTER</label>
+                                <select id="promo-stake" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#fff; font-size:13px; box-sizing:border-box;">
+                                    <option value="">All Stakes</option>
+                                    <option value="10">10 Birr Room</option>
+                                    <option value="20">20 Birr Room</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">START TIMESTAMP</label>
+                                <input type="datetime-local" id="promo-start" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#fff; font-size:13px; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">END TIMESTAMP</label>
+                                <input type="datetime-local" id="promo-end" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.4); color:#fff; font-size:13px; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <button type="button" onclick="createPromoCampaign()" class="btn-primary" style="width:100%; margin:0; padding:9px 14px; background:linear-gradient(135deg, #ec4899, #db2777); border:none; cursor:pointer; font-weight:700; border-radius:8px;">➕ Create Campaign</button>
+                            </div>
+                        </div>
+
+                        <div id="promo-broadcast-box" style="display:none; background:rgba(0,0,0,0.35); border:1px solid rgba(244,114,182,0.45); border-radius:10px; padding:12px; margin-bottom:12px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                <strong style="color:#f472b6; font-size:13px;">📣 Broadcast Event Message to All Players</strong>
+                                <button type="button" onclick="closePromoBroadcast()" style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:14px;">✕</button>
+                            </div>
+                            <textarea id="promo-broadcast-text" rows="4" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; box-sizing:border-box; margin-bottom:8px;"></textarea>
+                            <div style="display:flex; gap:8px; justify-content:flex-end;">
+                                <button type="button" onclick="closePromoBroadcast()" class="action-btn-sm" style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#cbd5e1; padding:7px 14px; border-radius:6px; cursor:pointer;">Cancel</button>
+                                <button type="button" id="btn-send-promo-broadcast" onclick="sendPromoBroadcast()" class="btn-primary" style="margin:0; padding:7px 16px; background:linear-gradient(135deg, #ec4899, #be185d); border:none; color:#fff; border-radius:6px; cursor:pointer; font-weight:700;">🚀 Send Broadcast</button>
+                            </div>
+                        </div>
+
+                        <div class="table-container" style="max-height:260px; overflow-y:auto;">
+                            <table style="width:100%;">
+                                <thead>
+                                    <tr>
+                                        <th>Title</th>
+                                        <th>Bonus</th>
+                                        <th>Stake</th>
+                                        <th>Window</th>
+                                        <th>Claims</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="promo-campaigns-tbody">
+                                    <tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:12px;">No campaigns yet.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
                     <!-- Bot System Control Card -->
                     <div class="stat-card bot-control" style="grid-column: 1 / -1; background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(139, 92, 246, 0.35);">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">

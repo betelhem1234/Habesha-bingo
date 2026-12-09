@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
@@ -49,6 +50,30 @@ export async function initDbSchema() {
             ALTER TABLE "HouseIncome" ADD COLUMN IF NOT EXISTS "fee" INTEGER NOT NULL DEFAULT 10;
             ALTER TABLE "HouseIncome" ADD COLUMN IF NOT EXISTS "room" INTEGER NOT NULL DEFAULT 1;
             CREATE INDEX IF NOT EXISTS "HouseIncome_fee_room_idx" ON "HouseIncome"("fee", "room");
+
+            ALTER TABLE "TransactionRequest" ADD COLUMN IF NOT EXISTS "bonusAwarded" DECIMAL(65, 30) NOT NULL DEFAULT 0.0;
+
+            CREATE TABLE IF NOT EXISTS "PromoCampaign" (
+                "id" SERIAL PRIMARY KEY,
+                "title" TEXT NOT NULL,
+                "bonusAmount" DECIMAL(65, 30) NOT NULL,
+                "startsAt" TIMESTAMP(3) NOT NULL,
+                "endsAt" TIMESTAMP(3) NOT NULL,
+                "stakeFilter" INTEGER,
+                "isActive" BOOLEAN NOT NULL DEFAULT true,
+                "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS "PromoCampaign_isActive_startsAt_endsAt_idx" ON "PromoCampaign"("isActive", "startsAt", "endsAt");
+
+            CREATE TABLE IF NOT EXISTS "PromoBonusClaim" (
+                "id" SERIAL PRIMARY KEY,
+                "campaignId" INTEGER NOT NULL REFERENCES "PromoCampaign"("id") ON DELETE CASCADE,
+                "userId" BIGINT NOT NULL,
+                "amount" DECIMAL(65, 30) NOT NULL,
+                "claimedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "PromoBonusClaim_campaignId_userId_key" ON "PromoBonusClaim"("campaignId", "userId");
+            CREATE INDEX IF NOT EXISTS "PromoBonusClaim_userId_idx" ON "PromoBonusClaim"("userId");
 
             -- Backfill withdrawableBalance for existing players based on historical net winnings capped by balance
             UPDATE "User"

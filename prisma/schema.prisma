@@ -63,6 +63,7 @@ model TransactionRequest {
   processedByName     String?
   actionAt            DateTime?
   tgNotifications     String?
+  bonusAwarded        Decimal  @default(0.0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -149,4 +150,31 @@ model HouseIncome {
   
   @@index([createdAt])
   @@index([fee, room])
+}
+
+model PromoCampaign {
+  id           Int               @id @default(autoincrement())
+  title        String
+  bonusAmount  Decimal
+  startsAt     DateTime
+  endsAt       DateTime
+  stakeFilter  Int?              // null = all stakes, or 10 / 20
+  isActive     Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+
+  claims       PromoBonusClaim[]
+
+  @@index([isActive, startsAt, endsAt])
+}
+
+model PromoBonusClaim {
+  id         Int           @id @default(autoincrement())
+  campaignId Int
+  campaign   PromoCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId     BigInt
+  amount     Decimal
+  claimedAt  DateTime      @default(now())
+
+  @@unique([campaignId, userId])
+  @@index([userId])
 }

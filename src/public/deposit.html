@@ -148,7 +148,9 @@
             <div class="account-box" id="account-box"></div>
             
             <div class="field-lbl">2️⃣ ENTER AMOUNT (BIRR)</div>
-            <input type="number" class="amount-input" id="amount" min="10" placeholder="100" inputmode="decimal">
+            <div id="deposit-bonus-banner" style="display:none; background:#eafaf1; border:1px solid #2ecc40; color:#1e8449; padding:8px 12px; border-radius:10px; font-size:0.78rem; font-weight:800; margin-bottom:10px; line-height:1.4;"></div>
+            <input type="number" class="amount-input" id="amount" min="10" placeholder="100" inputmode="decimal" oninput="updateDepositBonusPreview()">
+            <div id="deposit-bonus-preview" style="display:none; text-align:center; margin-top:6px; font-size:0.82rem; font-weight:900; color:#27ae60;"></div>
             <div class="qty-row">
                 <button class="qty" onclick="setAmount(20)">20</button>
                 <button class="qty" onclick="setAmount(50)">50</button>
@@ -179,7 +181,50 @@
         const userId = (rawUid && rawUid !== '0') ? rawUid : null;
         const API_BASE = window.location.origin + '/api';
 
-        function setAmount(v) { document.getElementById('amount').value = v; }
+        function setAmount(v) { document.getElementById('amount').value = v; updateDepositBonusPreview(); }
+
+        let depositBonusConfig = { enabled: false, tiers: [] };
+
+        function updateDepositBonusPreview() {
+            const previewEl = document.getElementById('deposit-bonus-preview');
+            if (!previewEl) return;
+            const val = parseFloat(document.getElementById('amount')?.value || '0');
+            if (!depositBonusConfig.enabled || !depositBonusConfig.tiers.length || isNaN(val) || val <= 0) {
+                previewEl.style.display = 'none';
+                return;
+            }
+            const sortedDesc = [...depositBonusConfig.tiers].sort((a, b) => b.minAmount - a.minAmount);
+            const matched = sortedDesc.find(t => val >= t.minAmount && t.bonusAmount > 0);
+            if (matched) {
+                previewEl.textContent = `🎁 +${matched.bonusAmount} Birr Deposit Bonus will be added on approval!`;
+                previewEl.style.display = 'block';
+            } else {
+                previewEl.style.display = 'none';
+            }
+        }
+
+        async function loadDepositBonusTiers() {
+            try {
+                const res = await fetch(`${API_BASE}/deposit-bonus-tiers`);
+                if (!res.ok) return;
+                const data = await res.json();
+                depositBonusConfig = {
+                    enabled: Boolean(data.enabled),
+                    tiers: Array.isArray(data.tiers) ? data.tiers : []
+                };
+                const banner = document.getElementById('deposit-bonus-banner');
+                if (banner && depositBonusConfig.enabled && depositBonusConfig.tiers.length) {
+                    const labels = depositBonusConfig.tiers
+                        .filter(t => t.bonusAmount > 0)
+                        .map(t => `${t.minAmount}+ Birr → +${t.bonusAmount} Bonus`);
+                    if (labels.length) {
+                        banner.textContent = `🎁 Deposit Bonus: ${labels.join(' | ')}`;
+                        banner.style.display = 'block';
+                    }
+                }
+                updateDepositBonusPreview();
+            } catch (e) {}
+        }
 
         let accounts = [];
         let selectedAccount = null;
@@ -346,6 +391,7 @@
 
         load();
         loadBanks();
+        loadDepositBonusTiers();
         // Bandwidth protection: 15s polling, paused when tab is in background
         setInterval(() => {
             if (!document.hidden) load();
