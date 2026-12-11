@@ -6,7 +6,7 @@ import { config, formatEthioTime } from './config';
 import { prisma, initDbSchema, getBalancedActiveAdminId } from './db';
 import { initSettingsFromDb } from './settings';
 import { proofUrl } from './uploads';
-import { NEW_USER_BONUS, REFERRAL_BONUS, getNewUserBonus, getReferralBonus, setBonusSettings } from './bonus';
+import { NEW_USER_BONUS, REFERRAL_BONUS, getNewUserBonus, getReferralBonus, setBonusSettings, approveDepositRequest } from './bonus';
 import { GameRooms } from './game/GameRooms';
 import { generateAdminToken, approvePendingLogin, rejectPendingLogin } from './auth';
 import { signPlayerToken } from './playerAuth';
@@ -2010,6 +2010,7 @@ bot.callbackQuery(/^req_(approve|appr|reject|rej)_(\d+)$/, async (ctx) => {
         const actionTime = new Date();
 
         if (isApprove) {
+            let bonusAwarded = 0;
             if (request.type === 'deposit') {
                 // Determine which admin profile (if any) this deposit is attached to
                 let depositAdminProf: any = null;
@@ -2036,29 +2037,17 @@ bot.callbackQuery(/^req_(approve|appr|reject|rej)_(\d+)$/, async (ctx) => {
                     }
                 }
 
-                const txOps: any[] = [
-                    prisma.user.update({ where: { id: request.userId }, data: { balance: { increment: request.amount } } }),
-                    prisma.transactionRequest.update({
-                        where: { id },
-                        data: {
-                            status: 'APPROVED',
-                            processedByName: actorName,
-                            processedByAdminId: actorAdminId,
-                            actionAt: actionTime
-                        }
-                    })
-                ];
-
-                if (depositAdminProf) {
-                    txOps.push(
-                        prisma.adminProfile.update({
-                            where: { id: depositAdminProf.id },
-                            data: { collectedDeposits: { increment: request.amount } }
-                        })
-                    );
+                const approvalRes = await approveDepositRequest({
+                    requestId: id,
+                    actorName,
+                    actorAdminId,
+                    collectAdminId: depositAdminProf ? depositAdminProf.id : null,
+                    actionTime
+                });
+                if (!approvalRes.approved) {
+                    return ctx.answerCallbackQuery({ text: `This request was already processed.`, show_alert: true });
                 }
-
-                await prisma.$transaction(txOps);
+                bonusAwarded = approvalRes.bonusAwarded;
 
                 // If affiliate admin just reached their limit, send them an alert
                 if (!isMasterAdmin && depositAdminProf) {
@@ -2099,8 +2088,9 @@ bot.callbackQuery(/^req_(approve|appr|reject|rej)_(\d+)$/, async (ctx) => {
                     })
                 ]);
             }
-            try { await bot.api.sendMessage(Number(request.userId), `✅ *Your ${request.type} request of ${request.amount.toNumber()} Birr has been approved!*`, { parse_mode: "Markdown" }); } catch (e) {}
-            await ctx.answerCallbackQuery({ text: `✅ Approved ${request.type} request #${id}.` });
+            const bonusNote = bonusAwarded > 0 ? `\n🎁 *Deposit Bonus:* +${bonusAwarded} Birr added to your bonus balance!` : '';
+            try { await bot.api.sendMessage(Number(request.userId), `✅ *Your ${request.type} request of ${request.amount.toNumber()} Birr has been approved!*${bonusNote}`, { parse_mode: "Markdown" }); } catch (e) {}
+            await ctx.answerCallbackQuery({ text: `✅ Approved ${request.type} request #${id}${bonusAwarded > 0 ? ` (+${bonusAwarded}B bonus)` : ''}.` });
             const msg = ctx.update.callback_query?.message;
             const originalText = stripHtml(msg?.text || msg?.caption || '');
             const newContent = `✅ <s>${escapeHtmlBot(originalText)}</s>\n\n<b>Approved by ${escapeHtmlBot(actorName)}</b>`;

@@ -24,10 +24,10 @@ import { honeypotMiddleware } from './security/honeypot';
 import { adminLoginLimiter, financialLimiter, generalApiLimiter } from './rateLimiter';
 import { requirePlayerOwnership, authenticateCaller } from './playerAuth';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { getNewUserBonus, getReferralBonus, setBonusSettings } from './bonus';
+import { getNewUserBonus, getReferralBonus, setBonusSettings, approveDepositRequest, claimActiveStakePromoBonus } from './bonus';
 import { syncTelegramRequestNotification } from './bot';
 import { generateDatabaseBackup, getLatestBackupInfo } from './dbBackup';
-import { getBoardShuffleSeed, reshuffleBoards, setAutoReshuffleSetting, getBoardShuffleStatus } from './settings';
+import { getBoardShuffleSeed, reshuffleBoards, setAutoReshuffleSetting, getBoardShuffleStatus, getDepositBonusConfig, setDepositBonusConfig } from './settings';
 
 const loopDelayHistogram = monitorEventLoopDelay({ resolution: 20 });
 loopDelayHistogram.enable();
@@ -880,6 +880,38 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
             lobbyCountdown: gameManager.lobbyCountdown,
             shuffleSeed: getBoardShuffleSeed()
         });
+    });
+
+    // Public deposit bonus tiers (for deposit.html)
+    app.get('/api/deposit-bonus-tiers', (_req, res) => {
+        res.json(getDepositBonusConfig());
+    });
+
+    // Claim active scheduled stake-join promo bonus (called when opening boards.html for a stake)
+    app.post('/api/promo/claim', requirePlayerOwnership(req => req.body?.userId), async (req, res) => {
+        const { userId, bet } = req.body || {};
+        if (!userId) {
+            return res.status(400).json({ success: false, msg: 'userId is required.' });
+        }
+        try {
+            const uid = BigInt(userId);
+            const feeNum = bet !== undefined && !isNaN(Number(bet)) && Number(bet) > 0 ? Number(bet) : undefined;
+            const claimRes = await claimActiveStakePromoBonus(uid, feeNum);
+            const user = await prisma.user.findUnique({
+                where: { id: uid },
+                select: { balance: true, bonus: true }
+            });
+            res.json({
+                success: true,
+                awarded: claimRes.awarded,
+                campaignTitle: claimRes.campaignTitle ?? null,
+                balance: user ? user.balance.toNumber() : 0,
+                bonus: user ? user.bonus.toNumber() : 0
+            });
+        } catch (e) {
+            console.error('Promo claim error:', e);
+            res.status(500).json({ success: false, msg: 'Failed to check promo bonus.' });
+        }
     });
 
     // Join a game by picking board numbers or a single boardNumber
@@ -2083,6 +2115,28 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
         }
     });
 
+    async function resolveDepositCollectAdminId(request: { accountId: number | null; userId: bigint }): Promise<number | null> {
+        if (request.accountId) {
+            const acct = await prisma.paymentAccount.findUnique({ where: { id: request.accountId } });
+            if (acct?.adminId) return acct.adminId;
+        }
+        const reqUser = await prisma.user.findUnique({ where: { id: request.userId }, select: { assignedAdminId: true } });
+        return reqUser?.assignedAdminId ?? null;
+    }
+
+    async function notifyPlayerRequestApproved(userId: bigint, type: string, amount: number, bonusAwarded: number = 0) {
+        const bonusNote = bonusAwarded > 0
+            ? `\n🎁 *Deposit Bonus:* +${bonusAwarded} Birr added to your bonus balance!`
+            : '';
+        try {
+            await bot.api.sendMessage(
+                Number(userId),
+                `✅ *Your ${type} request of ${amount} Birr has been approved!*${bonusNote}`,
+                { parse_mode: 'Markdown' }
+            );
+        } catch {}
+    }
+
     // Approve a request (admin)
     app.post('/api/request/:id/approve', adminAuthMiddleware, async (req, res) => {
         const id = parseInt(req.params.id, 10);
@@ -2092,38 +2146,19 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
             if (!request) return res.status(404).json({ success: false, msg: 'Request not found.' });
             if (request.status !== 'PENDING') return res.status(400).json({ success: false, msg: 'Only pending requests can be approved.' });
 
+            let bonusAwarded = 0;
             if (request.type === 'deposit') {
-                let targetAdminId: number | null = null;
-                if (request.accountId) {
-                    const acct = await prisma.paymentAccount.findUnique({ where: { id: request.accountId } });
-                    if (acct?.adminId) targetAdminId = acct.adminId;
+                const collectAdminId = await resolveDepositCollectAdminId(request);
+                const approvalRes = await approveDepositRequest({
+                    requestId: id,
+                    actorName: 'Super Admin',
+                    actorAdminId: null,
+                    collectAdminId
+                });
+                if (!approvalRes.approved) {
+                    return res.status(400).json({ success: false, msg: 'Only pending requests can be approved.' });
                 }
-                if (!targetAdminId) {
-                    const reqUser = await prisma.user.findUnique({ where: { id: request.userId }, select: { assignedAdminId: true } });
-                    if (reqUser?.assignedAdminId) targetAdminId = reqUser.assignedAdminId;
-                }
-
-                const txOps: any[] = [
-                    prisma.user.update({ where: { id: request.userId }, data: { balance: { increment: request.amount } } }),
-                    prisma.transactionRequest.update({
-                        where: { id },
-                        data: {
-                            status: 'APPROVED',
-                            processedByName: 'Super Admin',
-                            processedByAdminId: null,
-                            actionAt: new Date()
-                        }
-                    })
-                ];
-                if (targetAdminId) {
-                    txOps.push(
-                        prisma.adminProfile.update({
-                            where: { id: targetAdminId },
-                            data: { collectedDeposits: { increment: request.amount } }
-                        })
-                    );
-                }
-                await prisma.$transaction(txOps);
+                bonusAwarded = approvalRes.bonusAwarded;
             } else {
                 const user = await prisma.user.findUnique({ where: { id: request.userId } });
                 if (!user || user.balance.toNumber() < request.amount.toNumber()) {
@@ -2150,8 +2185,13 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
                     })
                 ]);
             }
+            await notifyPlayerRequestApproved(request.userId, request.type, request.amount.toNumber(), bonusAwarded);
             await syncTelegramRequestNotification(id, 'APPROVED', 'Super Admin');
-            res.json({ success: true, msg: `${request.type} request #${id} approved.` });
+            res.json({
+                success: true,
+                bonusAwarded,
+                msg: `${request.type} request #${id} approved.${bonusAwarded > 0 ? ` (+${bonusAwarded} Birr bonus)` : ''}`
+            });
         } catch (e) {
             res.status(500).json({ success: false, msg: 'Failed to approve request.' });
         }
@@ -2538,38 +2578,19 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
                     continue;
                 }
                 if (request.type === 'deposit') {
-                    let targetAdminId: number | null = null;
-                    if (request.accountId) {
-                        const acct = await prisma.paymentAccount.findUnique({ where: { id: request.accountId } });
-                        if (acct?.adminId) targetAdminId = acct.adminId;
+                    const collectAdminId = await resolveDepositCollectAdminId(request);
+                    const approvalRes = await approveDepositRequest({
+                        requestId: id,
+                        actorName: 'Super Admin',
+                        actorAdminId: null,
+                        collectAdminId
+                    });
+                    if (!approvalRes.approved) {
+                        failed++;
+                        continue;
                     }
-                    if (!targetAdminId) {
-                        const reqUser = await prisma.user.findUnique({ where: { id: request.userId }, select: { assignedAdminId: true } });
-                        if (reqUser?.assignedAdminId) targetAdminId = reqUser.assignedAdminId;
-                    }
-
-                    const txOps: any[] = [
-                        prisma.user.update({ where: { id: request.userId }, data: { balance: { increment: request.amount } } }),
-                        prisma.transactionRequest.update({
-                            where: { id },
-                            data: {
-                                status: 'APPROVED',
-                                processedByName: 'Super Admin',
-                                processedByAdminId: null,
-                                actionAt: new Date()
-                            }
-                        })
-                    ];
-                    if (targetAdminId) {
-                        txOps.push(
-                            prisma.adminProfile.update({
-                                where: { id: targetAdminId },
-                                data: { collectedDeposits: { increment: request.amount } }
-                            })
-                        );
-                    }
-                    await prisma.$transaction(txOps);
                     approved++;
+                    await notifyPlayerRequestApproved(request.userId, request.type, request.amount.toNumber(), approvalRes.bonusAwarded);
                     await syncTelegramRequestNotification(id, 'APPROVED', 'Super Admin');
                 } else {
                     const user = await prisma.user.findUnique({ where: { id: request.userId } });
@@ -2598,6 +2619,7 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
                         })
                     ]);
                     approved++;
+                    await notifyPlayerRequestApproved(request.userId, request.type, request.amount.toNumber(), 0);
                     await syncTelegramRequestNotification(id, 'APPROVED', 'Super Admin');
                 }
             } catch (err) {
@@ -2932,6 +2954,50 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
     });
 
     // Admin Broadcast API (send image + caption or text to all registered users)
+    async function broadcastMessageToAllUsers(messageText: string, imageUrl?: string) {
+        const users = await prisma.user.findMany({ select: { id: true } });
+        let sent = 0;
+        let failed = 0;
+
+        for (const u of users) {
+            try {
+                const userKb = new InlineKeyboard()
+                    .webApp('🎮 ይጫወቱ', `${config.BINGO_APP_URL}/index.html?userId=${u.id.toString()}`).row()
+                    .text('💰 ገንዘብ አስገባ', 'menu_deposit').row();
+
+                if (config.CHANNEL_URL) userKb.url('📣 Channel', config.CHANNEL_URL);
+                userKb.text('✍️ Feedback', 'menu_feedback');
+
+                if (imageUrl) {
+                    await bot.api.sendPhoto(Number(u.id), imageUrl.trim(), {
+                        caption: messageText,
+                        parse_mode: 'Markdown',
+                        reply_markup: userKb
+                    }).catch(async () => {
+                        await bot.api.sendPhoto(Number(u.id), imageUrl.trim(), {
+                            caption: messageText,
+                            reply_markup: userKb
+                        });
+                    });
+                } else {
+                    await bot.api.sendMessage(Number(u.id), messageText, {
+                        parse_mode: 'Markdown',
+                        reply_markup: userKb
+                    }).catch(async () => {
+                        await bot.api.sendMessage(Number(u.id), messageText, {
+                            reply_markup: userKb
+                        });
+                    });
+                }
+                sent++;
+                await new Promise(r => setTimeout(r, 35));
+            } catch {
+                failed++;
+            }
+        }
+        return { sent, failed, totalUsers: users.length };
+    }
+
     app.post('/api/admin/broadcast', adminAuthMiddleware, async (req, res) => {
         const { imageUrl, caption, text } = req.body;
         const messageText = (caption || text || '').trim();
@@ -2941,48 +3007,8 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
         }
 
         try {
-            const users = await prisma.user.findMany({ select: { id: true } });
-            let sent = 0;
-            let failed = 0;
-
-            for (const u of users) {
-                try {
-                    const userKb = new InlineKeyboard()
-                        .webApp('🎮 ይጫወቱ', `${config.BINGO_APP_URL}/index.html?userId=${u.id.toString()}`).row()
-                        .text('💰 ገንዘብ አስገባ', 'menu_deposit').row();
-
-                    if (config.CHANNEL_URL) userKb.url('📣 Channel', config.CHANNEL_URL);
-                    userKb.text('✍️ Feedback', 'menu_feedback');
-
-                    if (imageUrl) {
-                        await bot.api.sendPhoto(Number(u.id), imageUrl.trim(), {
-                            caption: messageText,
-                            parse_mode: 'Markdown',
-                            reply_markup: userKb
-                        }).catch(async () => {
-                            await bot.api.sendPhoto(Number(u.id), imageUrl.trim(), {
-                                caption: messageText,
-                                reply_markup: userKb
-                            });
-                        });
-                    } else {
-                        await bot.api.sendMessage(Number(u.id), messageText, {
-                            parse_mode: 'Markdown',
-                            reply_markup: userKb
-                        }).catch(async () => {
-                            await bot.api.sendMessage(Number(u.id), messageText, {
-                                reply_markup: userKb
-                            });
-                        });
-                    }
-                    sent++;
-                    await new Promise(r => setTimeout(r, 35));
-                } catch (e) {
-                    failed++;
-                }
-            }
-
-            res.json({ success: true, sent, failed, totalUsers: users.length });
+            const result = await broadcastMessageToAllUsers(messageText, imageUrl);
+            res.json({ success: true, ...result });
         } catch (e) {
             console.error('API broadcast error:', e);
             res.status(500).json({ success: false, msg: 'Broadcast failed.' });
@@ -3072,6 +3098,159 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
             });
         } catch (e: any) {
             res.status(500).json({ success: false, msg: e?.message || 'Failed to save bonus settings' });
+        }
+    });
+
+    // Deposit Bonus Tiers Admin API
+    app.get('/api/admin/deposit-bonus-tiers', adminAuthMiddleware, (_req, res) => {
+        res.json({ success: true, ...getDepositBonusConfig() });
+    });
+
+    app.post('/api/admin/deposit-bonus-tiers', adminAuthMiddleware, (req, res) => {
+        const { enabled, tiers } = req.body || {};
+        if (!Array.isArray(tiers)) {
+            return res.status(400).json({ success: false, msg: 'tiers must be an array of { minAmount, bonusAmount }.' });
+        }
+        try {
+            const updated = setDepositBonusConfig(Boolean(enabled), tiers);
+            console.log(`[Admin] Deposit bonus tiers updated: enabled=${updated.enabled}, count=${updated.tiers.length}`);
+            res.json({ success: true, ...updated });
+        } catch (e: any) {
+            res.status(400).json({ success: false, msg: e?.message || 'Failed to save deposit bonus tiers.' });
+        }
+    });
+
+    // Scheduled Join-Game Promo Campaigns Admin API
+    app.get('/api/admin/promo-campaigns', adminAuthMiddleware, async (_req, res) => {
+        try {
+            const campaigns = await prisma.promoCampaign.findMany({
+                orderBy: { createdAt: 'desc' },
+                take: 50,
+                include: { _count: { select: { claims: true } } }
+            });
+            res.json({
+                success: true,
+                campaigns: campaigns.map(c => ({
+                    id: c.id,
+                    title: c.title,
+                    bonusAmount: c.bonusAmount.toNumber(),
+                    startsAt: c.startsAt.toISOString(),
+                    endsAt: c.endsAt.toISOString(),
+                    stakeFilter: c.stakeFilter,
+                    isActive: c.isActive,
+                    claimsCount: c._count.claims,
+                    createdAt: c.createdAt.toISOString()
+                }))
+            });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to load promo campaigns.' });
+        }
+    });
+
+    app.post('/api/admin/promo-campaigns', adminAuthMiddleware, async (req, res) => {
+        const { title, bonusAmount, startsAt, endsAt, stakeFilter } = req.body || {};
+        const parsedBonus = Number(bonusAmount);
+        const start = new Date(startsAt);
+        const end = new Date(endsAt);
+
+        if (!title || !String(title).trim()) {
+            return res.status(400).json({ success: false, msg: 'Campaign title is required.' });
+        }
+        if (isNaN(parsedBonus) || parsedBonus <= 0) {
+            return res.status(400).json({ success: false, msg: 'Bonus amount must be greater than 0.' });
+        }
+        if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
+            return res.status(400).json({ success: false, msg: 'Valid start and end timestamps are required (end must be after start).' });
+        }
+        const stakeNum = (stakeFilter !== null && stakeFilter !== undefined && stakeFilter !== '' && Number(stakeFilter) > 0)
+            ? parseInt(String(stakeFilter), 10)
+            : null;
+
+        try {
+            const created = await prisma.promoCampaign.create({
+                data: {
+                    title: String(title).trim(),
+                    bonusAmount: Math.floor(parsedBonus),
+                    startsAt: start,
+                    endsAt: end,
+                    stakeFilter: stakeNum,
+                    isActive: true
+                }
+            });
+            res.json({
+                success: true,
+                campaign: {
+                    id: created.id,
+                    title: created.title,
+                    bonusAmount: created.bonusAmount.toNumber(),
+                    startsAt: created.startsAt.toISOString(),
+                    endsAt: created.endsAt.toISOString(),
+                    stakeFilter: created.stakeFilter,
+                    isActive: created.isActive,
+                    claimsCount: 0,
+                    createdAt: created.createdAt.toISOString()
+                }
+            });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to create promo campaign.' });
+        }
+    });
+
+    app.patch('/api/admin/promo-campaigns/:id/toggle', adminAuthMiddleware, async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (isNaN(id)) return res.status(400).json({ success: false, msg: 'Invalid campaign id.' });
+        try {
+            const existing = await prisma.promoCampaign.findUnique({ where: { id } });
+            if (!existing) return res.status(404).json({ success: false, msg: 'Campaign not found.' });
+            const updated = await prisma.promoCampaign.update({
+                where: { id },
+                data: { isActive: !existing.isActive }
+            });
+            res.json({ success: true, isActive: updated.isActive });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to toggle campaign.' });
+        }
+    });
+
+    app.delete('/api/admin/promo-campaigns/:id', adminAuthMiddleware, async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (isNaN(id)) return res.status(400).json({ success: false, msg: 'Invalid campaign id.' });
+        try {
+            await prisma.promoCampaign.delete({ where: { id } });
+            res.json({ success: true });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to delete campaign.' });
+        }
+    });
+
+    app.post('/api/admin/promo-campaigns/:id/broadcast', adminAuthMiddleware, async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (isNaN(id)) return res.status(400).json({ success: false, msg: 'Invalid campaign id.' });
+        try {
+            const campaign = await prisma.promoCampaign.findUnique({ where: { id } });
+            if (!campaign) return res.status(404).json({ success: false, msg: 'Campaign not found.' });
+
+            const customMessage = req.body?.message ? String(req.body.message).trim() : '';
+            const fmtOpts: Intl.DateTimeFormatOptions = {
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            };
+            const startStr = campaign.startsAt.toLocaleString('en-US', fmtOpts);
+            const endStr = campaign.endsAt.toLocaleString('en-US', fmtOpts);
+            const stakeNote = campaign.stakeFilter ? ` (${campaign.stakeFilter} Birr Room)` : '';
+            const defaultMsg =
+                `🎁 *${campaign.title}*${stakeNote}\n\n` +
+                `Join the game between *${startStr}* and *${endStr}* to receive a *${campaign.bonusAmount.toNumber()} Birr Bonus*!\n` +
+                `⚡ _One-time bonus per player during this event window._`;
+
+            const result = await broadcastMessageToAllUsers(customMessage || defaultMsg);
+            res.json({ success: true, ...result });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to broadcast promo campaign.' });
         }
     });
 

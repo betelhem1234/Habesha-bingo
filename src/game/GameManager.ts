@@ -1,7 +1,7 @@
 import { Bot, InlineKeyboard } from 'grammy';
 import { generateTicket, createTicketKeyboard, checkWin, checkWinDetails, checkWinFreshness, getNumberName, getColumnEmoji, BingoTicket } from './bingo';
 import { prisma } from '../db';
-import { deductFee } from '../bonus';
+import { deductFee, claimActiveStakePromoBonus } from '../bonus';
 import { getBoardShuffleSeed, onGameCompletedCheckAutoReshuffle } from '../settings';
 
 export interface PlayerCard {
@@ -196,7 +196,7 @@ export class GameManager {
         }
     }
 
-    async selectBoards(userId: bigint, boardNumbers: number[], feePerBoard: number = 10, autoPlay?: boolean): Promise<{ success: boolean; msg: string; boards: number[] }> {
+    async selectBoards(userId: bigint, boardNumbers: number[], feePerBoard: number = 10, autoPlay?: boolean): Promise<{ success: boolean; msg: string; boards: number[]; eventBonusAwarded?: number; eventBonusTitle?: string }> {
         return this.runWithUserLock(userId, async () => {
             if (this.lobbyResetTimeout) {
                 clearTimeout(this.lobbyResetTimeout);
@@ -247,7 +247,18 @@ export class GameManager {
 
                 let additionalBonusUsed = 0;
                 let additionalWithdrawableUsed = 0;
+                let eventBonusAwarded = 0;
+                let eventBonusTitle: string | undefined;
                 if (countDiff > 0 && feePerBoard > 0) {
+                    if (userId > 0n) {
+                        try {
+                            const claimRes = await claimActiveStakePromoBonus(userId, feePerBoard);
+                            if (claimRes.awarded > 0) {
+                                eventBonusAwarded = claimRes.awarded;
+                                eventBonusTitle = claimRes.campaignTitle;
+                            }
+                        } catch {}
+                    }
                     const addFee = countDiff * feePerBoard;
                     const res = await deductFee(userId, addFee);
                     if (!res.success) {
@@ -366,7 +377,8 @@ export class GameManager {
                 return {
                     success: true,
                     msg: `Selected ${newCount} board${newCount > 1 ? 's' : ''}: ${boardNumbers.map(n => '#' + n).join(', ')}`,
-                    boards: boardNumbers
+                    boards: boardNumbers,
+                    ...(eventBonusAwarded > 0 ? { eventBonusAwarded, eventBonusTitle } : {})
                 };
             } finally {
                 for (const bn of boardNumbers) {

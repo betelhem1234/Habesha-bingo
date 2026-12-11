@@ -748,6 +748,9 @@ async function syncBoardSelection(){
           updateStakeDisplay();
           if(cachedBoards.length>0) renderBoards(cachedBoards);
           if(window.Telegram?.WebApp?.HapticFeedback) Telegram.WebApp.HapticFeedback.notificationOccurred('success');
+          if(data.eventBonusAwarded && data.eventBonusAwarded > 0){
+            showToast(`🎁 Event Bonus! +${data.eventBonusAwarded} Birr added to your bonus!`);
+          }
           poll();
           loadBalance();
         }else{
@@ -1052,7 +1055,33 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-loadBalance();
+async function claimStakeEventBonus(){
+  if(!userId || userId === '0') return;
+  try{
+    const res = await fetch('/api/promo/claim', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-telegram-init-data': window.Telegram?.WebApp?.initData || '',
+        'x-player-token': token || ''
+      },
+      body: JSON.stringify({ userId, bet })
+    });
+    if(!res.ok) return;
+    const data = await res.json();
+    if(data && data.success){
+      if(data.balance !== undefined || data.bonus !== undefined){
+        const total = Number(data.balance || 0) + Number(data.bonus || 0);
+        document.getElementById('wallet-val').textContent = (total % 1 === 0 ? total : total.toFixed(2));
+      }
+      if(data.awarded > 0){
+        showToast(`🎁 Event Bonus! +${data.awarded} Birr added to your bonus!`);
+      }
+    }
+  }catch(e){}
+}
+
+claimStakeEventBonus().finally(() => loadBalance());
 startLobbyPolling();
 </script>
 <div class="validation-toast" id="validation-toast"></div>
