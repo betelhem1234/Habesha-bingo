@@ -237,4 +237,79 @@ test('Tiered Deposit Bonuses & Scheduled Stake-Join Event Bonuses', async (t) =>
         assert.ok(boardsHtml.includes('/api/promo/claim'));
         assert.ok(depositHtml.includes('/deposit-bonus-tiers'));
     });
+
+    await t.test('5. Already-joined player receives event bonus once on startGame() when campaign starts and never twice on rejoin', async () => {
+        const testUserId = 99988877702n;
+        let campId: number | null = null;
+        const sentMessages: string[] = [];
+
+        try {
+            await prisma.user.upsert({
+                where: { id: testUserId },
+                update: { balance: 100, bonus: 0, banned: false },
+                create: { id: testUserId, firstName: 'EarlyJoiner', balance: 100, bonus: 0, withdrawableBalance: 0 }
+            });
+
+            const mockBot = {
+                api: {
+                    sendMessage: async (_id: number, text: string) => {
+                        sentMessages.push(text);
+                    },
+                    editMessageText: async () => {}
+                }
+            } as any;
+
+            const gm = new GameManager(mockBot, undefined, 10, 98);
+            const joinRes = await gm.selectBoards(testUserId, [3], 10);
+            assert.equal(joinRes.success, true);
+            assert.equal(joinRes.eventBonusAwarded, undefined);
+
+            // Now activate a Happy Hour campaign while the player is already in the room
+            const now = new Date();
+            const camp = await prisma.promoCampaign.create({
+                data: {
+                    title: 'Mid-Wait Happy Hour',
+                    bonusAmount: 30,
+                    startsAt: new Date(now.getTime() - 1000),
+                    endsAt: new Date(now.getTime() + 60 * 60 * 1000),
+                    stakeFilter: 10,
+                    isActive: true
+                }
+            });
+            campId = camp.id;
+
+            await gm.startGame();
+            // Allow non-blocking awardActivePlayersPromoBonus to settle
+            await new Promise(r => setTimeout(r, 150));
+
+            let u = await prisma.user.findUnique({ where: { id: testUserId } });
+            assert.equal(u?.bonus.toNumber(), 30, 'Player already in room must receive 30 Birr bonus when event starts');
+            assert.equal(sentMessages.length, 1, 'Telegram notification must be sent');
+
+            // End game, leave, and rejoin — must NOT receive the bonus again
+            await gm.endGame(null);
+            await new Promise(r => setTimeout(r, 100));
+            const rejoin = await gm.selectBoards(testUserId, [4], 10);
+            assert.equal(rejoin.eventBonusAwarded, undefined);
+
+            u = await prisma.user.findUnique({ where: { id: testUserId } });
+            assert.equal(u?.bonus.toNumber(), 20, 'Rejoining must deduct 10B fee from the 30B bonus and NOT grant the same campaign bonus twice');
+
+            // Clean up timers
+            await gm.selectBoards(testUserId, [], 10);
+            for (const timerKey of ['lobbyInterval', 'lobbyResetTimeout', 'startTimeout', 'gameLoopTimeout', 'gameLoopInterval', 'resolutionTimeout']) {
+                if ((gm as any)[timerKey]) {
+                    clearTimeout((gm as any)[timerKey]);
+                    clearInterval((gm as any)[timerKey]);
+                    (gm as any)[timerKey] = null;
+                }
+            }
+        } finally {
+            if (campId !== null) {
+                await prisma.promoBonusClaim.deleteMany({ where: { campaignId: campId } });
+                await prisma.promoCampaign.deleteMany({ where: { id: campId } });
+            }
+            await prisma.user.deleteMany({ where: { id: testUserId } });
+        }
+    });
 });

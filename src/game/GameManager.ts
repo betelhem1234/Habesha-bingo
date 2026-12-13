@@ -861,6 +861,11 @@ export class GameManager {
             nextDrawAt: Date.now() + 3000
         });
 
+        const startHumanIds = this.players.filter(p => !p.isBot && !p.isBlocked && p.userId > 0n).map(p => p.userId);
+        if (startHumanIds.length > 0) {
+            this.awardActivePlayersPromoBonus(startHumanIds).catch(() => {});
+        }
+
         // Step 1: Notify all players via ticket edit in background
         const startMsg = `🎮 *GAME IS STARTING!*\n\n👥 Players: ${this.players.length} (${this.getTotalBoards()} Boards) | 💰 Pot: *${pot} Birr*\n\n⏳ First number drawing in 3 seconds...\n\n👇 Your board — tap numbers when called:`;
         for (const p of this.players) {
@@ -1728,6 +1733,10 @@ export class GameManager {
         });
 
         console.log(`[Game] Game ended (${winners ? winners.length : 0} winner(s)), lobby reset.`);
+        const endHumanIds = this.players.filter(p => !p.isBot && !p.isBlocked && p.userId > 0n).map(p => p.userId);
+        if (endHumanIds.length > 0) {
+            this.awardActivePlayersPromoBonus(endHumanIds).catch(() => {});
+        }
         this.players = [];
         this.pendingReservations.clear();
         this.drawnNumbers.clear();
@@ -1749,5 +1758,24 @@ export class GameManager {
                 await this.resetToLobby();
             }
         }, 8000).unref();
+    }
+
+    /**
+     * Checks active promo campaigns for real players already in a game (e.g. joined before startsAt
+     * and stayed playing into the event window). PromoBonusClaim unique constraint prevents duplicates.
+     */
+    private async awardActivePlayersPromoBonus(userIds: bigint[]): Promise<void> {
+        for (const userId of userIds) {
+            try {
+                const claimRes = await claimActiveStakePromoBonus(userId, this.fee);
+                if (claimRes.awarded > 0 && this.bot?.api?.sendMessage) {
+                    await this.bot.api.sendMessage(
+                        Number(userId),
+                        formatEventBonusTelegramMessage(claimRes.awarded, claimRes.campaignTitle),
+                        { parse_mode: 'Markdown' }
+                    ).catch(() => {});
+                }
+            } catch {}
+        }
     }
 }
