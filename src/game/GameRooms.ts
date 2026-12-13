@@ -9,7 +9,8 @@ import {
     getMinCallToWin as getMinCallToWinSetting,
     setMinCallToWin as setMinCallToWinSetting,
     getWinnerSelection as getWinnerSelectionSetting,
-    setWinnerSelection as setWinnerSelectionSetting
+    setWinnerSelection as setWinnerSelectionSetting,
+    WinnerSelectionMode
 } from '../settings';
 
 const FEES = [10, 20, 50, 100, 0];
@@ -18,7 +19,7 @@ export class GameRooms {
     private rooms: Map<number, GameManager> = new Map();
     private callerVoice: 'male' | 'female' = 'male';
     private minCallToWin: number = 15;
-    private winnerSelection: 'natural' | 'real_players' | 'house' = 'natural';
+    private winnerSelection: WinnerSelectionMode = 'natural';
     public botService: BotService;
     private settingsFilePath = path.join(process.cwd(), 'data', 'settings.json');
 
@@ -81,11 +82,11 @@ export class GameRooms {
         }
     }
 
-    getWinnerSelection(): 'natural' | 'real_players' | 'house' {
+    getWinnerSelection(): WinnerSelectionMode {
         return getWinnerSelectionSetting();
     }
 
-    setWinnerSelection(mode: 'natural' | 'real_players' | 'house') {
+    setWinnerSelection(mode: WinnerSelectionMode) {
         this.winnerSelection = mode;
         setWinnerSelectionSetting(mode);
         for (const gm of this.rooms.values()) {

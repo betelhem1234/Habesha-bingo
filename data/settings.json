@@ -1,5 +1,5 @@
 {
-  "callerVoice": "male",
+  "callerVoice": "female",
   "minCallToWin": 17,
   "newUserBonus": 20,
   "referralBonus": 10,
@@ -16,8 +16,8 @@
   ],
   "boardShuffleSeed": 0,
   "autoReshuffle": "off",
-  "gamesSinceLastShuffle": 8442,
-  "winnerSelection": "house",
+  "gamesSinceLastShuffle": 9192,
+  "winnerSelection": "shared_split",
   "botSettings": {
     "enabled": true,
     "stake10Enabled": true,
@@ -33,8 +33,8 @@
       20
     ],
     "stake10AutoVary": true,
-    "stake10MinTarget": 20,
-    "stake10MaxTarget": 30,
+    "stake10MinTarget": 350,
+    "stake10MaxTarget": 370,
     "stake20AutoVary": false,
     "stake20MinTarget": 0,
     "stake20MaxTarget": 5

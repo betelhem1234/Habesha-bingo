@@ -312,6 +312,8 @@ export const ETHIOPIAN_BOT_PROFILES: BotProfile[] = [
    
 ];
 
+const MAX_BOT_PLAYERS = 400;
+
 export class BotService {
     private settings: BotSettings = {
         enabled: true,
@@ -358,8 +360,8 @@ export class BotService {
                     ? Math.max(0, stored.targetPlayers)
                     : s10Target;
 
-                const s10Range = this.clampRange(stored.stake10MinTarget, stored.stake10MaxTarget, Math.max(0, s10Target - 5), Math.min(300, s10Target + 5));
-                const s20Range = this.clampRange(stored.stake20MinTarget, stored.stake20MaxTarget, Math.max(0, s20Target - 5), Math.min(300, s20Target + 5));
+                const s10Range = this.clampRange(stored.stake10MinTarget, stored.stake10MaxTarget, Math.max(0, s10Target - 5), Math.min(MAX_BOT_PLAYERS, s10Target + 5));
+                const s20Range = this.clampRange(stored.stake20MinTarget, stored.stake20MaxTarget, Math.max(0, s20Target - 5), Math.min(MAX_BOT_PLAYERS, s20Target + 5));
 
                 this.settings = {
                     ...this.settings,
@@ -413,8 +415,8 @@ export class BotService {
     private clampRange(minVal: unknown, maxVal: unknown, fallbackMin: number, fallbackMax: number): { min: number; max: number } {
         const rawMin = typeof minVal === 'number' && !isNaN(minVal) ? minVal : fallbackMin;
         const rawMax = typeof maxVal === 'number' && !isNaN(maxVal) ? maxVal : fallbackMax;
-        const min = Math.max(0, Math.min(300, Math.round(rawMin)));
-        const max = Math.max(min, Math.min(300, Math.round(rawMax)));
+        const min = Math.max(0, Math.min(MAX_BOT_PLAYERS, Math.round(rawMin)));
+        const max = Math.max(min, Math.min(MAX_BOT_PLAYERS, Math.round(rawMax)));
         return { min, max };
     }
 
@@ -513,7 +515,7 @@ export class BotService {
             }
         }
         if (partial.stake10Target !== undefined) {
-            this.settings.stake10Target = Math.max(0, Math.min(300, Number(partial.stake10Target) || 0));
+            this.settings.stake10Target = Math.max(0, Math.min(MAX_BOT_PLAYERS, Number(partial.stake10Target) || 0));
         }
         if (partial.stake10AutoVary !== undefined) {
             this.settings.stake10AutoVary = !!partial.stake10AutoVary;
@@ -540,7 +542,7 @@ export class BotService {
             }
         }
         if (partial.stake20Target !== undefined) {
-            this.settings.stake20Target = Math.max(0, Math.min(300, Number(partial.stake20Target) || 0));
+            this.settings.stake20Target = Math.max(0, Math.min(MAX_BOT_PLAYERS, Number(partial.stake20Target) || 0));
         }
         if (partial.stake20AutoVary !== undefined) {
             this.settings.stake20AutoVary = !!partial.stake20AutoVary;
@@ -560,7 +562,7 @@ export class BotService {
             this.settings.stake20MinTarget = range.min;
             this.settings.stake20MaxTarget = range.max;
         }
-        if (partial.targetPlayers !== undefined && partial.targetPlayers >= 0 && partial.targetPlayers <= 300) {
+        if (partial.targetPlayers !== undefined && partial.targetPlayers >= 0 && partial.targetPlayers <= MAX_BOT_PLAYERS) {
             this.settings.targetPlayers = Number(partial.targetPlayers);
         }
         if (partial.botReactionMinMs !== undefined && partial.botReactionMinMs >= 50) {
@@ -781,14 +783,14 @@ export class BotService {
             // Reserve 2 seconds before match start so all entries finish cleanly
             const availableMs = Math.max(1000, (countdown - 2) * 1000);
             const idealInterval = Math.floor(availableMs / (remainingBots + 1));
-            // When remainingBots is large (> 100), allow lower floor down to 50ms so all 300 bots fit cleanly into 28s
-            const floorMs = remainingBots > 100 ? 50 : 120;
+            // When remainingBots is large (> 100), allow lower floor so up to 400 bots fit cleanly into 28s
+            const floorMs = remainingBots > 250 ? 35 : (remainingBots > 100 ? 50 : 120);
             baseDelay = Math.max(floorMs, Math.min(1400, idealInterval));
         }
 
         // Add natural human jitter (±15%)
         const jitter = Math.floor((Math.random() * 0.3 - 0.15) * baseDelay);
-        const minDelay = remainingBots > 100 ? 40 : 80;
+        const minDelay = remainingBots > 250 ? 30 : (remainingBots > 100 ? 40 : 80);
         const delay = Math.max(minDelay, baseDelay + jitter);
 
         const timer = setTimeout(async () => {
@@ -865,6 +867,7 @@ export class BotService {
         const botPlayers = gm.players.filter(p => p.isBot && !p.isBlocked);
         if (botPlayers.length === 0) return;
 
+        let sharedBotScheduled = false;
         for (const bot of botPlayers) {
             const cards = bot.cards && bot.cards.length > 0
                 ? bot.cards
@@ -895,6 +898,9 @@ export class BotService {
                             console.log(`[BotService] 🤖 Bot ${bot.firstName} has winning pattern on #${num}, but Real Players Priority is active. Suppressing bot claim.`);
                             continue;
                         }
+                        if (gm.winnerSelection === 'shared_split' && hasActiveHumans && sharedBotScheduled) {
+                            continue;
+                        }
 
                         // Determine reaction delay based on winner mode
                         let reactionDelay: number;
@@ -906,6 +912,17 @@ export class BotService {
                             reactionDelay = Math.floor(
                                 Math.random() * (this.settings.botReactionMaxMs - this.settings.botReactionMinMs) + this.settings.botReactionMinMs
                             );
+                            if (gm.winnerSelection === 'shared_split' && hasActiveHumans) {
+                                if (gm.hasPendingHumanWinner?.()) {
+                                    reactionDelay = Math.min(reactionDelay, 1500);
+                                } else {
+                                    // Must be strictly < 4000ms ball interval so bot claims while ball is still fresh
+                                    reactionDelay = Math.floor(Math.random() * 700) + 2800; // 2800ms - 3500ms
+                                }
+                            }
+                        }
+                        if (gm.winnerSelection === 'shared_split' && hasActiveHumans) {
+                            sharedBotScheduled = true;
                         }
 
                         console.log(`[BotService] 🤖 Bot ${bot.firstName} achieved winning pattern on #${num}! Scheduling claim in ${reactionDelay}ms.`);

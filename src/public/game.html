@@ -762,6 +762,20 @@ const params=new URLSearchParams(location.search);
 const userId=params.get('userId')||'0';
 const bet=params.get('bet')||'10';
 const room=params.get('room')||'1';
+let token=params.get('token');
+if(!token){
+  try { token=sessionStorage.getItem('bingo_token')||''; } catch(e){}
+}
+if(token){
+  try { sessionStorage.setItem('bingo_token', token); } catch(e){}
+}
+const tokParam = token ? `&token=${encodeURIComponent(token)}` : '';
+function authHeaders(extra){
+  return Object.assign({
+    'x-telegram-init-data': window.Telegram?.WebApp?.initData || '',
+    'x-player-token': token || ''
+  }, extra || {});
+}
 
 const COLS=['B','I','N','G','O'];
 let lastDrawn=null;
@@ -816,10 +830,14 @@ document.addEventListener('visibilitychange', ()=>{
 let audioCtx=null;
 let pollInterval=null;
 let winnerShown=false;
+let shownWinnerCount=0;
+let claimPendingResolution=false;
+let winnerCountdownInterval=null;
 let isSpectator=params.get('spectator')==='1';
 
 let myCards=[]; // [{ boardNumber, ticket, daubed: [] }]
 let activeCardIdx=0;
+const pendingDaubs = new Set();
 
 // Initialize 1-75 flashboard grid in order (Row 0: 1, 16, 31, 46, 61 ... Row 14: 15, 30, 45, 60, 75)
 function initFlashboard(){
@@ -1092,25 +1110,14 @@ async function preloadAudioCalls(){
 
     if(priority.length === 0) return;
 
-    // Fast-cache only active board numbers first (max 24 numbers)
-    const BATCH = 4;
+    // Fast-cache only active board numbers (max 24 numbers) to avoid saturating tunnel connections
+    const BATCH = 1;
     for(let i=0; i<priority.length; i+=BATCH){
+      if(winnerShown) return;
+      while(claimInProgress && !winnerShown) await new Promise(r => setTimeout(r, 200));
       const chunk = priority.slice(i, i+BATCH);
       await Promise.all(chunk.map(n => loadAudioBuffer(n)));
     }
-
-    // Lazy background cache for remaining numbers (spaced out to avoid network spikes)
-    const remaining = [];
-    for(let i=1; i<=75; i++){
-      if(!priority.includes(i)) remaining.push(i);
-    }
-    setTimeout(async () => {
-      for(let i=0; i<remaining.length; i+=BATCH){
-        const chunk = remaining.slice(i, i+BATCH);
-        await Promise.all(chunk.map(n => loadAudioBuffer(n)));
-        await new Promise(r => setTimeout(r, 600));
-      }
-    }, 1500);
   }catch(e){}
 }
 
@@ -1243,7 +1250,7 @@ function toggleSound(){
   if(!soundEnabled && currentCallSource){
     try{ currentCallSource.stop(); }catch(e){}
   }
-  showValidationToast(soundEnabled ? '🔊 Sound ON' : '🔇 Sound OFF');
+  showValidationMessage(soundEnabled ? '🔊 Sound ON' : '🔇 Sound OFF');
   unlockAudio();
 }
 let isPlayerBlocked = false;
@@ -1259,6 +1266,12 @@ function updateActionButtons(canBingo){
     bBtn.disabled = true;
     return;
   }
+  if(claimPendingResolution){
+    bBtn.textContent = '⏳ Verifying...';
+    bBtn.className = 'btn-bingo';
+    bBtn.disabled = true;
+    return;
+  }
   if(autoEnabled){
     bBtn.textContent = 'Automatic';
     bBtn.className = 'btn-bingo btn-automatic';
@@ -1271,7 +1284,14 @@ function updateActionButtons(canBingo){
 }
 
 function onBingoClick(){
-  if(autoEnabled || isPlayerBlocked) return;
+  if(autoEnabled){
+    showValidationMessage('ℹ️ Auto-Play is ON — Bingo is claimed automatically.');
+    return;
+  }
+  if(isPlayerBlocked){
+    showValidationMessage('🚫 Your cartella is blocked for this game.');
+    return;
+  }
   claimBingo();
 }
 
@@ -1308,7 +1328,7 @@ function toggleAuto(){
   }
   if(userId && userId !== '0'){
     fetch('/api/player/autoplay',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+      method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
       body:JSON.stringify({userId,autoPlay:autoEnabled,bet,room})
     }).catch(()=>{});
   }
@@ -1381,7 +1401,7 @@ function autoDaubAndCheck(drawnCount = (lastDrawnSet ? lastDrawnSet.size : 0)){
     }
   }
 
-  if(autoEnabled && !isPlayerBlocked && hasFreshWin && !winnerShown && !claimInProgress){
+  if(autoEnabled && !isPlayerBlocked && hasFreshWin && !winnerShown && !claimInProgress && !claimPendingResolution){
     console.log('[Auto] Fresh winning pattern on current ball! Claiming Bingo automatically...');
     claimBingo();
   }
@@ -1409,6 +1429,7 @@ function playDaubPop(){
 // ─── Daub ───
 async function daubNumber(num){
   if(isPlayerBlocked) return;
+  pendingDaubs.add(num);
   playDaubPop();
 
   // Optimistically mark locally on myCards so board updates instantly on screen
@@ -1433,10 +1454,18 @@ async function daubNumber(num){
   }
 
   try{
-    await fetch('/api/daub',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+    const res = await fetch('/api/daub',{
+      method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
       body:JSON.stringify({userId,number:num})
     });
+    if(!res.ok){
+      pendingDaubs.delete(num);
+    } else {
+      const d = await res.json().catch(()=>null);
+      if(d && d.success === false){
+        pendingDaubs.delete(num);
+      }
+    }
     // In manual mode, clicking numbers only marks the board; it never triggers win!
   }catch(e){
     console.error('daub error:', e);
@@ -1460,16 +1489,54 @@ function showValidationMessage(msg){
 }
 
 async function claimBingo(){
-  if(claimInProgress || winnerShown || isPlayerBlocked) return;
+  if(winnerShown || isPlayerBlocked) return;
+  if(claimInProgress){
+    showValidationMessage('⏳ Checking your Bingo...');
+    return;
+  }
   claimInProgress = true;
+  const bBtn = document.getElementById('btn-bingo');
+  if(bBtn && !autoEnabled && !isPlayerBlocked) bBtn.textContent = '⏳ Claiming...';
   try{
-    const res=await fetch('/api/claim',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({userId})
-    });
+    let res = null;
+    let lastErr = null;
+    for(let attempt = 0; attempt < 2; attempt++){
+      if(winnerShown || isPlayerBlocked) return;
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 3000) : null;
+      try{
+        res = await fetch('/api/claim',{
+          method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
+          body:JSON.stringify({userId}),
+          priority: 'high',
+          ...(controller ? { signal: controller.signal } : {})
+        });
+        if(timeoutId) clearTimeout(timeoutId);
+        lastErr = null;
+        break;
+      }catch(err){
+        if(timeoutId) clearTimeout(timeoutId);
+        lastErr = err;
+        if(attempt === 0 && !winnerShown && !isPlayerBlocked) continue;
+      }
+    }
+    if(lastErr || !res) throw lastErr || new Error('Claim failed');
+    if(!res.ok){
+      const errData = await res.json().catch(()=>({}));
+      showValidationMessage(errData.error || errData.msg || `⚠️ Claim failed (${res.status}).`);
+      return;
+    }
     const data=await res.json();
     if(data.success && data.msg==='BINGO!'){
-      handleWin(data);
+      if(data.pendingResolution || !data.winners || data.winners.length === 0){
+        claimPendingResolution = true;
+        currentCanBingo = false;
+        updateActionButtons(false);
+        const bingoBtn = document.getElementById('btn-bingo');
+        if(bingoBtn) bingoBtn.textContent = '⏳ Verifying winners...';
+      } else {
+        handleWin(data);
+      }
     } else {
       if(data.allBlocked){
         showAllBlockedOverlay(data);
@@ -1483,19 +1550,31 @@ async function claimBingo(){
         updateActionButtons(false);
         renderBoards(myCards, lastDrawnSet);
       }
-      showValidationMessage(data.msg || "You do not have a BINGO pattern yet!");
+      showValidationMessage(data.msg || data.error || "You do not have a BINGO pattern yet!");
       poll();
     }
   }catch(e){
     console.error('claim error:', e);
+    if(e && e.name === 'AbortError'){
+      showValidationMessage('⚠️ Claim timed out. Tap Bingo again!');
+    } else {
+      showValidationMessage('⚠️ Connection error. Please tap Bingo again!');
+    }
   }finally{
     claimInProgress = false;
+    if(!winnerShown && !isPlayerBlocked && !claimPendingResolution){
+      updateActionButtons(currentCanBingo);
+    }
   }
 }
 
 function handleWin(data){
   if(winnerShown)return;
   winnerShown=true;
+  claimInProgress=false;
+  claimPendingResolution=false;
+  const winList = (data.winners && data.winners.length > 0) ? data.winners : [data];
+  shownWinnerCount = winList.length;
   playWin();
   if(pollInterval) clearInterval(pollInterval);
   showWinnerOverlay(data);
@@ -1618,12 +1697,14 @@ function showWinnerOverlay(data){
   let cnt = winnersList.length > 1 ? 8 : 7; // Give 8 seconds for dual-board viewing
   const cdBtn=document.getElementById('w-countdown-btn');
   cdBtn.textContent=cnt;
-  const cd=setInterval(()=>{
+  if(winnerCountdownInterval) clearInterval(winnerCountdownInterval);
+  winnerCountdownInterval=setInterval(()=>{
     cnt--;
     cdBtn.textContent=cnt;
     if(cnt<=0){
-      clearInterval(cd);
-      window.location.href=`/boards.html?userId=${userId}&bet=${bet}&room=${room}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}`;
+      clearInterval(winnerCountdownInterval);
+      winnerCountdownInterval=null;
+      window.location.href=`/boards.html?userId=${userId}&bet=${bet}&room=${room}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}`;
     }
   },1000);
 }
@@ -1691,12 +1772,14 @@ function showAllBlockedOverlay(data){
   let cnt=7;
   const cdBtn=document.getElementById('w-countdown-btn');
   cdBtn.textContent=cnt;
-  const cd=setInterval(()=>{
+  if(winnerCountdownInterval) clearInterval(winnerCountdownInterval);
+  winnerCountdownInterval=setInterval(()=>{
     cnt--;
     cdBtn.textContent=cnt;
     if(cnt<=0){
-      clearInterval(cd);
-      window.location.href=`/boards.html?userId=${userId}&bet=${bet}&room=${room}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}`;
+      clearInterval(winnerCountdownInterval);
+      winnerCountdownInterval=null;
+      window.location.href=`/boards.html?userId=${userId}&bet=${bet}&room=${room}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}`;
     }
   },1000);
 }
@@ -1810,14 +1893,35 @@ function applyGameState(data) {
       isPlayerBlocked = false;
       lastRenderedBlocked = false;
       spokenNumbersInRound.clear();
+      pendingDaubs.clear();
     }
     if (data.gameId && window._lastSeenGameId && data.gameId !== window._lastSeenGameId) {
       isPlayerBlocked = false;
       lastRenderedBlocked = false;
       spokenNumbersInRound.clear();
+      pendingDaubs.clear();
     }
     if (data.gameId) {
       window._lastSeenGameId = data.gameId;
+    }
+
+    if (myCards.length > 0 && pendingDaubs.size > 0) {
+      for (const card of myCards) {
+        if (!card.daubed) card.daubed = [];
+        for (const pNum of Array.from(pendingDaubs)) {
+          if (card.daubed.includes(pNum)) {
+            pendingDaubs.delete(pNum);
+            continue;
+          }
+          let onCard = false;
+          for (let r = 0; r < 5; r++) {
+            for (let c = 0; c < 5; c++) {
+              if (card.ticket[r][c] === pNum) onCard = true;
+            }
+          }
+          if (onCard) card.daubed.push(pNum);
+        }
+      }
     }
 
     if (myCards.length > 0) {
@@ -1847,11 +1951,12 @@ function applyGameState(data) {
   }
 
   const hasWinners = (data.winners && data.winners.length > 0) || Boolean(data.winner);
-  if (hasWinners && !winnerShown) {
-    const winList = (data.winners && data.winners.length > 0) ? data.winners : [data.winner];
-    const firstW = winList[0];
+  const pollWinList = (data.winners && data.winners.length > 0) ? data.winners : (data.winner ? [data.winner] : []);
+  if (hasWinners && (!winnerShown || pollWinList.length > shownWinnerCount)) {
+    winnerShown = false;
+    const firstW = pollWinList[0];
     handleWin({
-      winners: winList,
+      winners: pollWinList,
       winnerName: firstW.firstName || 'Player',
       boardNumber: firstW.boardNumber,
       winnerTicket: firstW.ticket,
@@ -1933,9 +2038,12 @@ function applyStartEvent(data) {
   if (!data) return;
   isPlayerBlocked = false;
   lastRenderedBlocked = false;
+  claimInProgress = false;
+  claimPendingResolution = false;
   lastDrawn = null;
   lastDrawnSet.clear();
   spokenNumbersInRound.clear();
+  pendingDaubs.clear();
   document.getElementById('called-count').textContent = '0';
   document.getElementById('wait-message-area').style.display = 'none';
   document.getElementById('playing-card-area').style.display = 'block';
@@ -2130,6 +2238,7 @@ async function refreshGame(isAutoRecovery = false) {
 
 // ─── Backup HTTP Poll ───
 async function poll() {
+  if (claimInProgress) return;
   try {
     const res = await fetch(`/api/game-state/${userId}?bet=${bet}&room=${room}&_t=${Date.now()}`, {
       cache: 'no-store'
@@ -2150,11 +2259,11 @@ window.addEventListener('online', () => {
 async function leaveGame(){
   try{
     await fetch('/api/leave',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+      method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
       body:JSON.stringify({userId,bet})
     });
   }catch(e){}
-  window.location.href=`/index.html?userId=${userId}`;
+  window.location.href=`/index.html?userId=${userId}${tokParam}`;
 }
 
 function unlockAudio(){
@@ -2202,7 +2311,7 @@ if(autoEnabled){
   requestWakeLock();
   if(userId && userId !== '0'){
     fetch('/api/player/autoplay',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+      method:'POST',headers:authHeaders({'Content-Type':'application/json'}),
       body:JSON.stringify({userId,autoPlay:autoEnabled,bet,room})
     }).catch(()=>{});
   }

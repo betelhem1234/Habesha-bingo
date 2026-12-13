@@ -218,6 +218,15 @@ export async function claimActiveStakePromoBonus(
         : { awarded: 0 };
 }
 
+/**
+ * Formats the Telegram notification sent to a player when a scheduled event bonus is awarded.
+ */
+export function formatEventBonusTelegramMessage(awarded: number, campaignTitle?: string | null): string {
+    const safeTitle = campaignTitle ? campaignTitle.replace(/([*_`\[])/g, '\\$1') : '';
+    const label = safeTitle ? ` (${safeTitle})` : '';
+    return `🎁 *Event Bonus${label}:* +${awarded} Birr added to your bonus balance!`;
+}
+
 // Deducts an entry fee preferring the user's bonus first, then their balance.
 // New users get a welcome bonus which is consumed on their first paid game,
 // after which normal balance is used. Demo (fee <= 0) is always free.

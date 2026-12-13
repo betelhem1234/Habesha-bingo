@@ -1,7 +1,8 @@
 import { Bot, InlineKeyboard } from 'grammy';
 import { generateTicket, createTicketKeyboard, checkWin, checkWinDetails, checkWinFreshness, getNumberName, getColumnEmoji, BingoTicket } from './bingo';
 import { prisma } from '../db';
-import { deductFee, claimActiveStakePromoBonus } from '../bonus';
+import { deductFee, claimActiveStakePromoBonus, formatEventBonusTelegramMessage } from '../bonus';
+import { WinnerSelectionMode } from '../settings';
 import { getBoardShuffleSeed, onGameCompletedCheckAutoReshuffle } from '../settings';
 
 export interface PlayerCard {
@@ -64,7 +65,7 @@ export class GameManager {
     public state: 'WAITING' | 'PLAYING' = 'WAITING';
     public minCallToWin: number = 15;
     private minCallOffset: number | null = null;
-    public winnerSelection: 'natural' | 'real_players' | 'house' = 'natural';
+    public winnerSelection: WinnerSelectionMode = 'natural';
     private gameLoopInterval: NodeJS.Timeout | null = null;
     private gameLoopTimeout: NodeJS.Timeout | null = null;
     private gameStartTime: number = 0;
@@ -256,6 +257,13 @@ export class GameManager {
                             if (claimRes.awarded > 0) {
                                 eventBonusAwarded = claimRes.awarded;
                                 eventBonusTitle = claimRes.campaignTitle;
+                                if (this.bot?.api?.sendMessage) {
+                                    this.bot.api.sendMessage(
+                                        Number(userId),
+                                        formatEventBonusTelegramMessage(claimRes.awarded, claimRes.campaignTitle),
+                                        { parse_mode: 'Markdown' }
+                                    ).catch(() => {});
+                                }
                             }
                         } catch {}
                     }
@@ -516,6 +524,22 @@ export class GameManager {
         if (p) {
             p.autoPlay = enabled;
             p.lastSeen = Date.now();
+            if (enabled && this.state === 'PLAYING' && !p.isBlocked && this.drawnNumbers.size > 0) {
+                const cards = p.cards && p.cards.length > 0
+                    ? p.cards
+                    : [{ boardNumber: p.boardNumber || 0, ticket: p.ticket, daubed: p.daubed }];
+                for (const card of cards) {
+                    for (let r = 0; r < 5; r++) {
+                        for (let c = 0; c < 5; c++) {
+                            const num = card.ticket[r][c];
+                            if (num !== 0 && this.drawnNumbers.has(num)) {
+                                card.daubed.add(num);
+                                p.daubed.add(num);
+                            }
+                        }
+                    }
+                }
+            }
             return true;
         }
         return false;
@@ -1002,6 +1026,52 @@ export class GameManager {
         return pool[Math.floor(Math.random() * pool.length)];
     }
 
+    /**
+     * Picks an uncalled ball for 'shared_split' mode:
+     * 1. Prefer a ball that completes 1 real human + >=1 bot simultaneously.
+     * 2. Otherwise pick randomly from zero-win advancing balls so boards converge naturally.
+     * 3. If no dual-win or zero-win ball remains, fall back to bot (house) priority.
+     */
+    private pickSharedSplitBallIndex(): number {
+        const dualWinPool: number[] = [];
+        const safeZeroPool: number[] = [];
+
+        for (let i = 0; i < this.allNumbers.length; i++) {
+            const sim = this.getSimulatedWinners(this.allNumbers[i]);
+            if (sim.humans === 1 && sim.bots >= 1) {
+                dualWinPool.push(i);
+            } else if (sim.humans === 0 && sim.bots === 0) {
+                safeZeroPool.push(i);
+            }
+        }
+
+        if (dualWinPool.length > 0) {
+            return dualWinPool[Math.floor(Math.random() * dualWinPool.length)];
+        }
+
+        if (safeZeroPool.length > 0) {
+            const bothHitPool = safeZeroPool.filter(idx => {
+                const candidate = this.allNumbers[idx];
+                return this.countPlayerCardHits(candidate, p => !p.isBot) > 0
+                    && this.countPlayerCardHits(candidate, p => !!p.isBot) > 0;
+            });
+            if (bothHitPool.length > 0) {
+                return bothHitPool[Math.floor(Math.random() * bothHitPool.length)];
+            }
+            const anyHitPool = safeZeroPool.filter(idx =>
+                this.countPlayerCardHits(this.allNumbers[idx], () => true) > 0
+            );
+            const pool = anyHitPool.length > 0 ? anyHitPool : safeZeroPool;
+            return pool[Math.floor(Math.random() * pool.length)];
+        }
+
+        return this.pickSteeredBallIndex(true);
+    }
+
+    public hasPendingHumanWinner(): boolean {
+        return this.pendingWinners.some(w => !w.player.isBot);
+    }
+
     private async drawNumber() {
         if (this.state !== 'PLAYING' || this.pendingWinners.length > 0 || this.isDrawing) return;
         this.isDrawing = true;
@@ -1043,12 +1113,16 @@ export class GameManager {
             } else if (this.players.length > 0) {
                 let chosenIndex = -1;
 
+                const hasBots = this.players.some(p => p.isBot && !p.isBlocked);
                 if (this.winnerSelection === 'house' && hasRealHumans) {
                     // Mode: House / Bot Priority (Real humans must NOT win)
                     chosenIndex = this.pickSteeredBallIndex(true);
                 } else if (this.winnerSelection === 'real_players' && hasRealHumans) {
                     // Mode: Real Players Priority (Bots must NOT win before real players)
                     chosenIndex = this.pickSteeredBallIndex(false);
+                } else if (this.winnerSelection === 'shared_split' && hasRealHumans && hasBots) {
+                    // Mode: Shared Split (1 Real Player + 1 Bot, fallback to Bot Priority)
+                    chosenIndex = this.pickSharedSplitBallIndex();
                 }
 
                 // Standard Natural selection or Fallback if no specific index was picked
@@ -1159,6 +1233,7 @@ export class GameManager {
         winningCells?: { row: number; col: number }[];
         drawnNumbers?: number[];
         winners?: WinnerRecord[];
+        pendingResolution?: boolean;
     }> {
         const p = this.getPlayer(userId);
         if (!p) return { success: false, msg: 'Player not found.' };
@@ -1251,6 +1326,7 @@ export class GameManager {
             return {
                 success: true,
                 msg: 'BINGO!',
+                pendingResolution: true,
                 winnerName: cleanWinnerName,
                 boardNumber: winningCard.boardNumber,
                 winnerTicket: winningCard.ticket,
@@ -1302,19 +1378,20 @@ export class GameManager {
             };
         }
 
-        // First winner: start a 2.5s window for a second simultaneous winner
+        // First winner: start a 4s window (matching ball interval) for a second simultaneous winner
         if (!this.resolutionTimeout) {
             this.resolutionTimeout = setTimeout(async () => {
                 this.resolutionTimeout = null;
                 const toResolve = [...this.pendingWinners];
                 this.pendingWinners = [];
                 await this.endGame(toResolve);
-            }, 2500);
+            }, 4000);
         }
 
         return {
             success: true,
             msg: 'BINGO!',
+            pendingResolution: true,
             winnerName: cleanWinnerName,
             boardNumber: winningCard.boardNumber,
             winnerTicket: winningCard.ticket,

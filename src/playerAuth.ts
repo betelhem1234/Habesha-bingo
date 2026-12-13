@@ -181,6 +181,9 @@ export function requirePlayerOwnership(
                 path: req.originalUrl || req.path
             });
 
+            if (req.originalUrl?.includes('/api/claim')) {
+                console.warn(`[Auth] Rejected /api/claim (403): authUser=${auth.userId} target=${targetId}`);
+            }
             return res.status(403).json({
                 success: false,
                 error: 'Forbidden: You cannot access or perform actions on another player account.'
@@ -199,6 +202,9 @@ export function requirePlayerOwnership(
             // In unit tests where strict wasn't explicitly requested, allow bypass for legacy unit test mocks
             if (options.strict === undefined && process.env.NODE_ENV === 'test' && !req.headers['x-telegram-init-data'] && !req.headers['x-player-token'] && !req.query.token && !req.query.initData) {
                 return next();
+            }
+            if (req.originalUrl?.includes('/api/claim')) {
+                console.warn(`[Auth] Rejected /api/claim (401): target=${targetId} hasInitData=${Boolean(req.headers['x-telegram-init-data'])} hasToken=${Boolean(req.headers['x-player-token'])}`);
             }
             return res.status(401).json({
                 success: false,

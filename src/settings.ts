@@ -21,8 +21,11 @@ export interface SystemSettingsState {
     autoReshuffle: 'off' | 'every_game' | 'every_5' | 'every_10';
     gamesSinceLastShuffle: number;
     lastReshuffledAt?: string;
-    winnerSelection: 'natural' | 'real_players' | 'house';
+    winnerSelection: WinnerSelectionMode;
 }
+
+export type WinnerSelectionMode = 'natural' | 'real_players' | 'house' | 'shared_split';
+export const WINNER_SELECTION_MODES: readonly WinnerSelectionMode[] = ['natural', 'real_players', 'house', 'shared_split'];
 
 const DEFAULT_DEPOSIT_BONUS_TIERS: DepositBonusTier[] = [
     { minAmount: 500, bonusAmount: 100 },
@@ -115,7 +118,7 @@ function bootstrapFromFile() {
             if (typeof data.lastReshuffledAt === 'string') {
                 state.lastReshuffledAt = data.lastReshuffledAt;
             }
-            if (['natural', 'real_players', 'house'].includes(data.winnerSelection)) {
+            if (WINNER_SELECTION_MODES.includes(data.winnerSelection)) {
                 state.winnerSelection = data.winnerSelection;
             }
         }
@@ -192,8 +195,8 @@ export async function initSettingsFromDb() {
         if (dbSettings.lastReshuffledAt) {
             state.lastReshuffledAt = dbSettings.lastReshuffledAt;
         }
-        if (dbSettings.winnerSelection && ['natural', 'real_players', 'house'].includes(dbSettings.winnerSelection)) {
-            state.winnerSelection = dbSettings.winnerSelection as any;
+        if (dbSettings.winnerSelection && WINNER_SELECTION_MODES.includes(dbSettings.winnerSelection as WinnerSelectionMode)) {
+            state.winnerSelection = dbSettings.winnerSelection as WinnerSelectionMode;
         }
 
         // Mirror to local file for fast offline reads
@@ -365,12 +368,12 @@ export function onGameCompletedCheckAutoReshuffle(): boolean {
     return false;
 }
 
-export function getWinnerSelection(): 'natural' | 'real_players' | 'house' {
+export function getWinnerSelection(): WinnerSelectionMode {
     return state.winnerSelection || 'natural';
 }
 
-export function setWinnerSelection(mode: 'natural' | 'real_players' | 'house') {
-    if (!['natural', 'real_players', 'house'].includes(mode)) {
+export function setWinnerSelection(mode: WinnerSelectionMode) {
+    if (!WINNER_SELECTION_MODES.includes(mode)) {
         throw new Error(`Invalid winnerSelection mode: ${mode}`);
     }
     state.winnerSelection = mode;

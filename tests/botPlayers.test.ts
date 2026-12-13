@@ -64,10 +64,14 @@ describe('Virtual Players (Bot System) Test Suite', () => {
 
         const rapidUpdated = botService.updateSettings({
             joinPacing: 'rapid',
-            targetPlayers: 300
+            targetPlayers: 400,
+            stake10Target: 400,
+            stake10MaxTarget: 450
         });
         assert.equal(rapidUpdated.joinPacing, 'rapid');
-        assert.equal(rapidUpdated.targetPlayers, 300);
+        assert.equal(rapidUpdated.targetPlayers, 400);
+        assert.equal(rapidUpdated.stake10Target, 400);
+        assert.equal(rapidUpdated.stake10MaxTarget, 400);
     });
 
     test('Injecting bots into waiting lobby allocates valid boards and marks them taken', async () => {

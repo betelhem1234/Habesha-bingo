@@ -549,6 +549,14 @@
                                 </div>
                                 <p style="font-size:11px; color:#cbd5e1; margin:0; line-height:1.4;">Guarantees active real players win the pot for retention and promotions. Bots are suppressed from winning before players.</p>
                             </div>
+
+                            <div id="winner-opt-shared_split" onclick="selectWinnerMode('shared_split')" style="padding:12px 14px; border-radius:10px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); cursor:pointer; transition:all 0.2s;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                                    <strong style="color:#f59e0b; font-size:13px;">🤝 Shared Split (Real + Bot)</strong>
+                                    <span id="winner-radio-shared_split" style="font-size:14px;">⚪</span>
+                                </div>
+                                <p style="font-size:11px; color:#cbd5e1; margin:0; line-height:1.4;">Steers toward 1 real player + 1 bot sharing the jackpot (50% payout). If a manual player misses Bingo, the bot wins alone; falls back to bot priority if needed.</p>
+                            </div>
                         </div>
 
                         <div style="display:flex; justify-content:flex-end; gap:8px;">
@@ -739,7 +747,7 @@
                                     </div>
                                     <div style="flex:1; min-width:130px;">
                                         <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">TARGET BOTS (ብዛት)</label>
-                                        <input type="number" id="bot-stake10-target" min="0" max="300" step="1" placeholder="20" oninput="markBotInputDirty('10')" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
+                                        <input type="number" id="bot-stake10-target" min="0" max="400" step="1" placeholder="20" oninput="markBotInputDirty('10')" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
                                     </div>
                                 </div>
                                 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; align-items:flex-end;">
@@ -753,11 +761,11 @@
                                     <div id="bot-stake10-range-wrap" style="flex:1.5; min-width:160px; display:none; gap:8px;">
                                         <div style="flex:1;">
                                             <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MIN</label>
-                                            <input type="number" id="bot-stake10-min" min="0" max="300" step="1" placeholder="12" oninput="markBotInputDirty('10')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                            <input type="number" id="bot-stake10-min" min="0" max="400" step="1" placeholder="12" oninput="markBotInputDirty('10')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
                                         </div>
                                         <div style="flex:1;">
                                             <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MAX</label>
-                                            <input type="number" id="bot-stake10-max" min="0" max="300" step="1" placeholder="28" oninput="markBotInputDirty('10')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                            <input type="number" id="bot-stake10-max" min="0" max="400" step="1" placeholder="28" oninput="markBotInputDirty('10')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(250,204,21,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
                                         </div>
                                     </div>
                                 </div>
@@ -793,7 +801,7 @@
                                     </div>
                                     <div style="flex:1; min-width:130px;">
                                         <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">TARGET BOTS (ብዛት)</label>
-                                        <input type="number" id="bot-stake20-target" min="0" max="300" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
+                                        <input type="number" id="bot-stake20-target" min="0" max="400" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
                                     </div>
                                 </div>
                                 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; align-items:flex-end;">
@@ -807,11 +815,11 @@
                                     <div id="bot-stake20-range-wrap" style="flex:1.5; min-width:160px; display:none; gap:8px;">
                                         <div style="flex:1;">
                                             <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MIN</label>
-                                            <input type="number" id="bot-stake20-min" min="0" max="300" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                            <input type="number" id="bot-stake20-min" min="0" max="400" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
                                         </div>
                                         <div style="flex:1;">
                                             <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">MAX</label>
-                                            <input type="number" id="bot-stake20-max" min="0" max="300" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
+                                            <input type="number" id="bot-stake20-max" min="0" max="400" step="1" placeholder="0" oninput="markBotInputDirty('20')" style="width:100%; padding:7px 8px; border-radius:8px; border:1px solid rgba(192,132,252,0.3); background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; box-sizing:border-box;">
                                         </div>
                                     </div>
                                 </div>
@@ -1358,7 +1366,7 @@
     </div>
     
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="app.js?v=2.7"></script>
+    <script src="app.js?v=2.8"></script>
     <script>
         if (typeof fetchCallerVoice === 'function') fetchCallerVoice();
         if (typeof fetchWinCallThreshold === 'function') fetchWinCallThreshold();

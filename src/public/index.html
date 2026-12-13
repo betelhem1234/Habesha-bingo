@@ -100,11 +100,31 @@
     color: #ffffff;
     cursor: pointer;
     box-shadow: 0 3px 10px rgba(74, 21, 92, 0.22);
-    margin-bottom: 22px;
+    margin-bottom: 10px;
     transition: transform 0.1s;
   }
   .balance-pill:active {
     transform: scale(0.96);
+  }
+  .balance-breakdown {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 18px;
+  }
+  .balance-chip {
+    background: rgba(74, 21, 92, 0.12);
+    border: 1px solid rgba(125, 38, 141, 0.25);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    color: #4a155c;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
   .balance-wallet-icon {
     font-size: 1.05rem;
@@ -263,6 +283,11 @@
       <span class="balance-text" id="balance-display">••••••</span>
       <span class="balance-eye-icon" id="eye-icon">👁️</span>
     </div>
+    <div class="balance-breakdown" onclick="toggleBalance()" style="cursor:pointer;">
+      <span class="balance-chip">💼 Wallet: <span id="wallet-display">••••</span></span>
+      <span class="balance-chip">🎁 Bonus: <span id="bonus-display">••••</span></span>
+      <span class="balance-chip">🏆 Withdrawable: <span id="withdrawable-display">••••</span></span>
+    </div>
 
     <!-- Choose Your Stake Container -->
     <div class="stake-card">
@@ -399,12 +424,27 @@
       }
       const bal = data.balance !== undefined ? Number(data.balance) : (data.user && data.user.balance !== undefined ? Number(data.user.balance) : 0);
       const bon = data.bonus !== undefined ? Number(data.bonus) : (data.user && data.user.bonus !== undefined ? Number(data.user.bonus) : 0);
+      const withd = data.withdrawableBalance !== undefined ? Number(data.withdrawableBalance) : (data.user && data.user.withdrawableBalance !== undefined ? Number(data.user.withdrawableBalance) : 0);
       const total = bal + bon;
       realBalance = total.toFixed(2);
+      realWallet = bal.toFixed(2);
+      realBonus = bon.toFixed(2);
+      realWithdrawable = withd.toFixed(2);
       if (isBalanceShown) {
-        document.getElementById('balance-display').textContent = `${realBalance} Birr`;
+        renderShownBalances();
       }
     } catch (e) {}
+  }
+
+  let realWallet = '0.00';
+  let realBonus = '0.00';
+  let realWithdrawable = '0.00';
+
+  function renderShownBalances() {
+    document.getElementById('balance-display').textContent = `${realBalance} Birr`;
+    document.getElementById('wallet-display').textContent = `${realWallet} B`;
+    document.getElementById('bonus-display').textContent = `${realBonus} B`;
+    document.getElementById('withdrawable-display').textContent = `${realWithdrawable} B`;
   }
 
   function toggleBalance() {
@@ -412,10 +452,13 @@
     const display = document.getElementById('balance-display');
     const eye = document.getElementById('eye-icon');
     if (isBalanceShown) {
-      display.textContent = `${realBalance} Birr`;
+      renderShownBalances();
       eye.textContent = '🙈';
     } else {
       display.textContent = '••••••';
+      document.getElementById('wallet-display').textContent = '••••';
+      document.getElementById('bonus-display').textContent = '••••';
+      document.getElementById('withdrawable-display').textContent = '••••';
       eye.textContent = '👁️';
     }
   }

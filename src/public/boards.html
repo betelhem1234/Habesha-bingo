@@ -54,11 +54,11 @@ body {
   color: #ffffff;
 }
 
-/* ─── Top Action & Stats Bar (5 Items) ─── */
+/* ─── Top Action & Stats Bar (6 Items) ─── */
 .top-action-bar {
   width: 100%;
   display: grid;
-  grid-template-columns: 1.1fr 1fr 1fr 1fr 1.1fr;
+  grid-template-columns: 1fr 0.85fr 1fr 1fr 0.85fr 1fr;
   gap: 4px;
   padding: 4px 8px 3px;
   flex-shrink: 0;
@@ -382,6 +382,10 @@ body {
   <div class="top-pill">
     <span class="p-label">Wallet</span>
     <span class="p-value" id="wallet-val">—</span>
+  </div>
+  <div class="top-pill">
+    <span class="p-label">Bonus</span>
+    <span class="p-value" id="bonus-val">—</span>
   </div>
   <div class="top-pill">
     <span class="p-label">Stake</span>
@@ -767,9 +771,9 @@ async function syncBoardSelection(){
             redirected = true;
             if(smoothTimer) clearInterval(smoothTimer);
             if(confirmedBoards.length > 0){
-              window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&boards=${confirmedBoards.join(',')}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}&v=${Date.now()}`;
+              window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&boards=${confirmedBoards.join(',')}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}&v=${Date.now()}`;
             }else{
-              window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&spectator=1&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}&v=${Date.now()}`;
+              window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&spectator=1&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}&v=${Date.now()}`;
             }
             return;
           }
@@ -907,13 +911,24 @@ function startSmoothTimer(){
             body:JSON.stringify({bet,room})
           });
         }catch(e){}
-        window.location.href = `/game.html?userId=${userId}&bet=${bet}&room=${room}&boards=${boardsToPlay.join(',')}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}&v=${Date.now()}`;
+        window.location.href = `/game.html?userId=${userId}&bet=${bet}&room=${room}&boards=${boardsToPlay.join(',')}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}&v=${Date.now()}`;
       } else if (!redirected) {
         redirected = true;
-        window.location.href = `/game.html?userId=${userId}&bet=${bet}&room=${room}&spectator=1&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}&v=${Date.now()}`;
+        window.location.href = `/game.html?userId=${userId}&bet=${bet}&room=${room}&spectator=1&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}&v=${Date.now()}`;
       }
     }
   }, 250);
+}
+
+function formatAmt(v){
+  const n = Number(v || 0);
+  return n % 1 === 0 ? String(n) : n.toFixed(2);
+}
+
+function updateWalletDisplay(bal, bon){
+  document.getElementById('wallet-val').textContent = formatAmt(bal);
+  const bonusEl = document.getElementById('bonus-val');
+  if(bonusEl) bonusEl.textContent = formatAmt(bon);
 }
 
 async function loadBalance(){
@@ -940,8 +955,7 @@ async function loadBalance(){
     }
     const bal=d.balance!==undefined?Number(d.balance):(d.user&&d.user.balance!==undefined?Number(d.user.balance):0);
     const bon=d.bonus!==undefined?Number(d.bonus):(d.user&&d.user.bonus!==undefined?Number(d.user.bonus):0);
-    const total=bal+bon;
-    document.getElementById('wallet-val').textContent=(total % 1 === 0 ? total : total.toFixed(2));
+    updateWalletDisplay(bal, bon);
   }catch(e){}
 }
 
@@ -998,10 +1012,10 @@ async function poll(){
       if(smoothTimer) clearInterval(smoothTimer);
       const boardsToPlay = confirmedBoards.length > 0 ? confirmedBoards : selectedBoards;
       if(boardsToPlay.length > 0){
-        window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&boards=${boardsToPlay.join(',')}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}&v=${Date.now()}`;
+        window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&boards=${boardsToPlay.join(',')}&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}&v=${Date.now()}`;
       } else {
         // Player has NO boards selected: redirect to game as spectator
-        window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&spectator=1&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}&v=${Date.now()}`;
+        window.location.href=`/game.html?userId=${userId}&bet=${bet}&room=${room}&spectator=1&auto=${autoEnabled?'1':'0'}&sound=${soundEnabled?'1':'0'}${tokParam}&v=${Date.now()}`;
       }
     }
   }catch(e){console.error('poll error',e);}
@@ -1071,8 +1085,7 @@ async function claimStakeEventBonus(){
     const data = await res.json();
     if(data && data.success){
       if(data.balance !== undefined || data.bonus !== undefined){
-        const total = Number(data.balance || 0) + Number(data.bonus || 0);
-        document.getElementById('wallet-val').textContent = (total % 1 === 0 ? total : total.toFixed(2));
+        updateWalletDisplay(data.balance || 0, data.bonus || 0);
       }
       if(data.awarded > 0){
         showToast(`🎁 Event Bonus! +${data.awarded} Birr added to your bonus!`);

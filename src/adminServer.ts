@@ -24,10 +24,10 @@ import { honeypotMiddleware } from './security/honeypot';
 import { adminLoginLimiter, financialLimiter, generalApiLimiter } from './rateLimiter';
 import { requirePlayerOwnership, authenticateCaller } from './playerAuth';
 import { monitorEventLoopDelay } from 'perf_hooks';
-import { getNewUserBonus, getReferralBonus, setBonusSettings, approveDepositRequest, claimActiveStakePromoBonus } from './bonus';
+import { getNewUserBonus, getReferralBonus, setBonusSettings, approveDepositRequest, claimActiveStakePromoBonus, formatEventBonusTelegramMessage } from './bonus';
 import { syncTelegramRequestNotification } from './bot';
 import { generateDatabaseBackup, getLatestBackupInfo } from './dbBackup';
-import { getBoardShuffleSeed, reshuffleBoards, setAutoReshuffleSetting, getBoardShuffleStatus, getDepositBonusConfig, setDepositBonusConfig } from './settings';
+import { getBoardShuffleSeed, reshuffleBoards, setAutoReshuffleSetting, getBoardShuffleStatus, getDepositBonusConfig, setDepositBonusConfig, WINNER_SELECTION_MODES } from './settings';
 
 const loopDelayHistogram = monitorEventLoopDelay({ resolution: 20 });
 loopDelayHistogram.enable();
@@ -897,6 +897,13 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
             const uid = BigInt(userId);
             const feeNum = bet !== undefined && !isNaN(Number(bet)) && Number(bet) > 0 ? Number(bet) : undefined;
             const claimRes = await claimActiveStakePromoBonus(uid, feeNum);
+            if (claimRes.awarded > 0 && uid > 0n) {
+                bot.api.sendMessage(
+                    Number(uid),
+                    formatEventBonusTelegramMessage(claimRes.awarded, claimRes.campaignTitle),
+                    { parse_mode: 'Markdown' }
+                ).catch(() => {});
+            }
             const user = await prisma.user.findUnique({
                 where: { id: uid },
                 select: { balance: true, bonus: true }
@@ -980,9 +987,15 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
 
     app.post('/api/claim', requirePlayerOwnership(req => req.body?.userId), async (req, res) => {
         const { userId } = req.body;
+        const startMs = Date.now();
+        console.log(`[Claim] Incoming POST /api/claim userId=${userId}`);
         const gameManager = gameRooms.findPlayer(BigInt(userId));
-        if (!gameManager) return res.json({ success: false, msg: 'You are not in a game.' });
+        if (!gameManager) {
+            console.log(`[Claim] Player ${userId} not in a game (${Date.now() - startMs}ms).`);
+            return res.json({ success: false, msg: 'You are not in a game.' });
+        }
         const result = await gameManager.claimBingo(BigInt(userId));
+        console.log(`[Claim] Player ${userId} -> success=${result.success}, msg=${result.msg}, pending=${Boolean(result.pendingResolution)} (${Date.now() - startMs}ms)`);
         res.json(result);
     });
 
@@ -3056,10 +3069,10 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
 
     app.post('/api/admin/winner-selection', adminAuthMiddleware, (req, res) => {
         const { winnerSelection } = req.body || {};
-        if (!['natural', 'real_players', 'house'].includes(winnerSelection)) {
+        if (!WINNER_SELECTION_MODES.includes(winnerSelection)) {
             return res.status(400).json({
                 success: false,
-                msg: 'Invalid winner selection mode. Must be "natural", "real_players", or "house".'
+                msg: 'Invalid winner selection mode. Must be "natural", "real_players", "house", or "shared_split".'
             });
         }
         gameRooms.setWinnerSelection(winnerSelection);

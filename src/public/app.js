@@ -2301,75 +2301,46 @@ function markWinnerSelectionDirty() {
     }
 }
 
+const WINNER_MODE_META = {
+    natural: { border: '2px solid rgba(34,197,94,0.6)', bg: 'rgba(34,197,94,0.12)', badgeText: '🟢 Natural (RNG)', badgeBg: 'rgba(34,197,94,0.2)', badgeColor: '#4ade80' },
+    house: { border: '2px solid rgba(239,68,68,0.6)', bg: 'rgba(239,68,68,0.12)', badgeText: '🛡️ House Priority', badgeBg: 'rgba(239,68,68,0.2)', badgeColor: '#f87171' },
+    real_players: { border: '2px solid rgba(56,189,248,0.6)', bg: 'rgba(56,189,248,0.12)', badgeText: '🎁 Real Players Priority', badgeBg: 'rgba(56,189,248,0.2)', badgeColor: '#38bdf8' },
+    shared_split: { border: '2px solid rgba(245,158,11,0.6)', bg: 'rgba(245,158,11,0.12)', badgeText: '🤝 Shared Split (50/50)', badgeBg: 'rgba(245,158,11,0.2)', badgeColor: '#fbbf24' }
+};
+
 function updateWinnerSelectionUI(mode) {
     activeWinnerSelection = mode;
     const badge = document.getElementById('winner-selection-badge');
 
-    const optNatural = document.getElementById('winner-opt-natural');
-    const optHouse = document.getElementById('winner-opt-house');
-    const optReal = document.getElementById('winner-opt-real_players');
-
-    const radioNatural = document.getElementById('winner-radio-natural');
-    const radioHouse = document.getElementById('winner-radio-house');
-    const radioReal = document.getElementById('winner-radio-real_players');
-
-    // Reset styles
-    if (optNatural) {
-        optNatural.style.border = '1px solid rgba(255,255,255,0.15)';
-        optNatural.style.background = 'rgba(0,0,0,0.25)';
-    }
-    if (optHouse) {
-        optHouse.style.border = '1px solid rgba(255,255,255,0.15)';
-        optHouse.style.background = 'rgba(0,0,0,0.25)';
-    }
-    if (optReal) {
-        optReal.style.border = '1px solid rgba(255,255,255,0.15)';
-        optReal.style.background = 'rgba(0,0,0,0.25)';
+    for (const key of Object.keys(WINNER_MODE_META)) {
+        const opt = document.getElementById(`winner-opt-${key}`);
+        const radio = document.getElementById(`winner-radio-${key}`);
+        if (opt) {
+            opt.style.border = '1px solid rgba(255,255,255,0.15)';
+            opt.style.background = 'rgba(0,0,0,0.25)';
+        }
+        if (radio) radio.textContent = '⚪';
     }
 
-    if (radioNatural) radioNatural.textContent = '⚪';
-    if (radioHouse) radioHouse.textContent = '⚪';
-    if (radioReal) radioReal.textContent = '⚪';
-
-    // Apply active styles
-    if (mode === 'natural') {
-        if (optNatural) {
-            optNatural.style.border = '2px solid rgba(34,197,94,0.6)';
-            optNatural.style.background = 'rgba(34,197,94,0.12)';
+    const meta = WINNER_MODE_META[mode];
+    if (meta) {
+        const activeOpt = document.getElementById(`winner-opt-${mode}`);
+        const activeRadio = document.getElementById(`winner-radio-${mode}`);
+        if (activeOpt) {
+            activeOpt.style.border = meta.border;
+            activeOpt.style.background = meta.bg;
         }
-        if (radioNatural) radioNatural.textContent = '🔘';
+        if (activeRadio) activeRadio.textContent = '🔘';
         if (badge) {
-            badge.textContent = '🟢 Natural (RNG)';
-            badge.style.background = 'rgba(34,197,94,0.2)';
-            badge.style.color = '#4ade80';
-        }
-    } else if (mode === 'house') {
-        if (optHouse) {
-            optHouse.style.border = '2px solid rgba(239,68,68,0.6)';
-            optHouse.style.background = 'rgba(239,68,68,0.12)';
-        }
-        if (radioHouse) radioHouse.textContent = '🔘';
-        if (badge) {
-            badge.textContent = '🛡️ House Priority';
-            badge.style.background = 'rgba(239,68,68,0.2)';
-            badge.style.color = '#f87171';
-        }
-    } else if (mode === 'real_players') {
-        if (optReal) {
-            optReal.style.border = '2px solid rgba(56,189,248,0.6)';
-            optReal.style.background = 'rgba(56,189,248,0.12)';
-        }
-        if (radioReal) radioReal.textContent = '🔘';
-        if (badge) {
-            badge.textContent = '🎁 Real Players Priority';
-            badge.style.background = 'rgba(56,189,248,0.2)';
-            badge.style.color = '#38bdf8';
+            badge.textContent = meta.badgeText;
+            badge.style.background = meta.badgeBg;
+            badge.style.color = meta.badgeColor;
         }
     }
 }
 
 function selectWinnerMode(mode) {
-    if (!['natural', 'real_players', 'house'].includes(mode)) return;
+    if (!WINNER_MODE_META[mode]) return;
     updateWinnerSelectionUI(mode);
     if (mode !== serverWinnerSelection) {
         markWinnerSelectionDirty();
