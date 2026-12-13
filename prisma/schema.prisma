@@ -178,3 +178,17 @@ model PromoBonusClaim {
   @@unique([campaignId, userId])
   @@index([userId])
 }
+
+model DailyIncomeRecord {
+  id                Int      @id @default(autoincrement())
+  dateKey           String   @unique
+  actualNetIncome   Decimal
+  systemDeposits    Decimal  @default(0.0)
+  systemWithdrawals Decimal  @default(0.0)
+  adjustmentAmount  Decimal  @default(0.0)
+  note              String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([dateKey])
+}

@@ -211,6 +211,62 @@
                             <button id="btn-income-next" onclick="changeIncomePage(1)" class="action-btn-sm" style="background: rgba(255,255,255,0.08); color: #fff; padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer;" disabled>Next ▶</button>
                         </div>
                     </div>
+
+                    <!-- Daily Net Income Log Card -->
+                    <div class="stat-card" style="margin-top: 18px; background: rgba(30, 41, 59, 0.75); border: 1px solid rgba(16, 185, 129, 0.35);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                            <div>
+                                <h3 style="margin:0 0 3px 0; color:#34d399; font-size:1.05rem;">📒 Daily Net Income List (Reconciliation Log)</h3>
+                                <p style="margin:0; font-size:12px; color:#94a3b8;">Save your actual daily net cash income (to account for non-real/promo deposits or manual adjustments).</p>
+                            </div>
+                            <span id="daily-income-summary-badge" style="font-size:12px; padding:4px 12px; border-radius:12px; background:rgba(16,185,129,0.18); color:#34d399; font-weight:700;">Total Saved: 0 Birr (0 days)</span>
+                        </div>
+
+                        <div id="daily-income-today-ref" style="font-size:12px; color:#cbd5e1; margin-bottom:12px; padding:8px 12px; border-radius:8px; background:rgba(0,0,0,0.25); border:1px solid rgba(255,255,255,0.08);">
+                            Today System Ref: Loading...
+                        </div>
+
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; align-items:end; margin-bottom:12px;">
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">DATE</label>
+                                <input type="date" id="daily-income-date" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.45); color:#fff; font-size:13px; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">ACTUAL NET INCOME (BIRR)</label>
+                                <input type="number" id="daily-income-actual" step="0.01" placeholder="e.g. 1500" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(16,185,129,0.4); background:rgba(0,0,0,0.45); color:#fff; font-size:13px; font-weight:700; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">NON-REAL / ADJUSTMENT (BIRR)</label>
+                                <input type="number" id="daily-income-adjustment" step="0.01" placeholder="0" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.45); color:#fff; font-size:13px; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:11px; color:#cbd5e1; margin-bottom:4px; font-weight:600;">NOTE (OPTIONAL)</label>
+                                <input type="text" id="daily-income-note" placeholder="e.g. 500B approved without payment" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.45); color:#fff; font-size:13px; box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <button type="button" onclick="saveDailyIncome()" class="btn-primary" style="margin:0; width:100%; padding:9px 14px; background:linear-gradient(135deg, #10b981, #059669); border:none; border-radius:8px; font-weight:700; cursor:pointer;">💾 Save Daily Income</button>
+                            </div>
+                        </div>
+                        <div id="daily-income-status" style="font-size:12px; font-weight:600; min-height:18px; margin-bottom:8px;"></div>
+
+                        <div class="table-container">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>System (Dep - Wdr)</th>
+                                        <th>Adjustment</th>
+                                        <th>Actual Net Income</th>
+                                        <th>Note</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="daily-income-tbody">
+                                    <tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:12px;">No daily net income records saved yet.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -1347,6 +1403,36 @@
         </div>
     </div>
 
+    <!-- Promo Campaign Claims Modal -->
+    <div id="promo-claims-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.82); backdrop-filter:blur(8px); z-index:99999; align-items:center; justify-content:center; padding:16px;">
+        <div style="background:#1e293b; border:1px solid rgba(56,189,248,0.35); border-radius:16px; padding:20px; width:100%; max-width:680px; max-height:85vh; display:flex; flex-direction:column; box-shadow:0 20px 45px rgba(0,0,0,0.65);">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:12px;">
+                <div>
+                    <h3 id="promo-claims-modal-title" style="margin:0 0 4px 0; color:#f8fafc; font-size:1.1rem;">🎁 Promo Bonus Players</h3>
+                    <div id="promo-claims-modal-meta" style="font-size:12px; color:#94a3b8;">Loading...</div>
+                </div>
+                <button type="button" onclick="closePromoClaimsModal()" style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#cbd5e1; border-radius:8px; padding:6px 12px; cursor:pointer; font-weight:700;">✕ Close</button>
+            </div>
+            <div style="overflow:auto; flex:1; border:1px solid rgba(255,255,255,0.08); border-radius:10px;">
+                <table class="data-table" style="width:100%; margin:0;">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Player</th>
+                            <th>Username / ID</th>
+                            <th>Phone</th>
+                            <th>Bonus</th>
+                            <th>Claimed At</th>
+                        </tr>
+                    </thead>
+                    <tbody id="promo-claims-modal-tbody">
+                        <tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">Loading...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
     <!-- Admin Login Screen Overlay -->
     <div id="login-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.92); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); z-index:100000; align-items:center; justify-content:center;">
         <div style="background:#1e293b; border:1px solid rgba(139,92,246,0.3); border-radius:20px; padding:32px; width:90%; max-width:420px; box-shadow:0 25px 50px -12px rgba(0,0,0,0.7); text-align:center;">
@@ -1366,7 +1452,7 @@
     </div>
     
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="app.js?v=2.8"></script>
+    <script src="app.js?v=3.0"></script>
     <script>
         if (typeof fetchCallerVoice === 'function') fetchCallerVoice();
         if (typeof fetchWinCallThreshold === 'function') fetchWinCallThreshold();

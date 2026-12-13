@@ -64,6 +64,7 @@ async function refreshCurrentTabData() {
             await fetchRequests();
         } else if (currentActiveTab === 'tab-income') {
             await fetchHouseIncome();
+            await fetchDailyIncome();
         } else if (currentActiveTab === 'tab-users') {
             const searchInput = document.getElementById('user-search-input');
             const searchQuery = searchInput ? searchInput.value.trim() : '';
@@ -362,6 +363,7 @@ async function refreshAllData() {
     await Promise.allSettled([
         fetchFinancialSummary(),
         fetchHouseIncome(),
+        fetchDailyIncome(),
         fetchStats(),
         fetchUsers(searchQuery),
         fetchRequests(),
@@ -1945,7 +1947,7 @@ function renderPromoCampaigns() {
                 <td><strong style="color:#4ade80;">+${c.bonusAmount} Birr</strong></td>
                 <td>${stakeLabel}</td>
                 <td style="font-size:11px; color:#cbd5e1; white-space:nowrap;">${formatPromoTimestamp(c.startsAt)}<br>→ ${formatPromoTimestamp(c.endsAt)}</td>
-                <td><strong>${c.claimsCount || 0}</strong></td>
+                <td><strong>${c.claimsCount || 0}</strong> <button type="button" onclick="viewPromoClaims(${c.id})" class="action-btn-sm" style="background:rgba(56,189,248,0.18); border:1px solid rgba(56,189,248,0.4); color:#38bdf8; margin-left:6px;" title="View real players who claimed">👁 View</button></td>
                 <td>${statusBadge}</td>
                 <td style="white-space:nowrap;">
                     <button type="button" onclick="openPromoBroadcast(${c.id})" class="action-btn-sm" style="background:rgba(236,72,153,0.2); border:1px solid rgba(236,72,153,0.45); color:#f472b6; margin-right:4px;" title="Broadcast to all players">📣</button>
@@ -4270,6 +4272,201 @@ window.triggerManualBoardReshuffle = triggerManualBoardReshuffle;
 window.saveAutoReshuffleSetting = saveAutoReshuffleSetting;
 window.changeUsersPage = changeUsersPage;
 window.changeIncomePage = changeIncomePage;
+
+async function viewPromoClaims(campaignId) {
+    const modal = document.getElementById('promo-claims-modal');
+    const titleEl = document.getElementById('promo-claims-modal-title');
+    const metaEl = document.getElementById('promo-claims-modal-meta');
+    const tbody = document.getElementById('promo-claims-modal-tbody');
+    if (!modal || !tbody) return;
+
+    modal.style.display = 'flex';
+    if (titleEl) titleEl.textContent = '🎁 Promo Bonus Players';
+    if (metaEl) metaEl.textContent = 'Loading claims...';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">⏳ Loading...</td></tr>';
+
+    try {
+        const res = await authFetch(`/api/admin/promo-campaigns/${campaignId}/claims`);
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#f87171; padding:16px;">❌ ${escapeHtml(data?.msg || 'Failed to load claims.')}</td></tr>`;
+            return;
+        }
+        const c = data.campaign;
+        if (titleEl) titleEl.textContent = `🎁 ${c.title} (+${c.bonusAmount} Birr)`;
+        if (metaEl) {
+            const stakeText = c.stakeFilter ? `${c.stakeFilter} Birr` : 'All Stakes';
+            metaEl.innerHTML = `Total Real Players Claimed: <strong style="color:#4ade80;">${data.totalClaims}</strong> &bull; ${stakeText} &bull; ${formatPromoTimestamp(c.startsAt)} → ${formatPromoTimestamp(c.endsAt)}`;
+        }
+        if (!data.claims || data.claims.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:16px;">No real players claimed this bonus yet.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = data.claims.map((cl, idx) => {
+            const handle = cl.username ? `@${escapeHtml(cl.username)}` : `ID: ${escapeHtml(cl.userId)}`;
+            const phone = cl.phone ? escapeHtml(cl.phone) : '—';
+            return `
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${escapeHtml(cl.name)}</strong></td>
+                    <td style="font-size:12px; color:#38bdf8;">${handle}</td>
+                    <td style="font-size:12px; color:#cbd5e1;">${phone}</td>
+                    <td><strong style="color:#4ade80;">+${cl.amount} Birr</strong></td>
+                    <td style="font-size:11px; color:#cbd5e1; white-space:nowrap;">${formatPromoTimestamp(cl.claimedAt)}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#f87171; padding:16px;">❌ Error loading claims.</td></tr>';
+    }
+}
+
+function closePromoClaimsModal() {
+    const modal = document.getElementById('promo-claims-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+window.viewPromoClaims = viewPromoClaims;
+window.closePromoClaimsModal = closePromoClaimsModal;
+
+let dailyIncomeRecordsCache = [];
+
+async function fetchDailyIncome() {
+    try {
+        const res = await authFetch('/api/admin/daily-income');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.success) return;
+
+        dailyIncomeRecordsCache = Array.isArray(data.records) ? data.records : [];
+
+        const dateEl = document.getElementById('daily-income-date');
+        if (dateEl && !dateEl.value && data.todayKey) {
+            dateEl.value = data.todayKey;
+        }
+
+        const refEl = document.getElementById('daily-income-today-ref');
+        if (refEl && data.todaySnapshot) {
+            const s = data.todaySnapshot;
+            refEl.innerHTML = `Today (${escapeHtml(data.todayKey)}) System Ref — Deposits: <strong style="color:#4ade80;">${Number(s.systemDeposits || 0).toLocaleString()} B</strong> | Withdrawals: <strong style="color:#f87171;">${Number(s.systemWithdrawals || 0).toLocaleString()} B</strong> | System Net: <strong style="color:#38bdf8;">${Number(s.systemNetFlow || 0).toLocaleString()} B</strong>`;
+        }
+
+        const badge = document.getElementById('daily-income-summary-badge');
+        if (badge && data.summary) {
+            badge.textContent = `Total Saved: ${Number(data.summary.totalActualNetIncome || 0).toLocaleString()} Birr (${data.summary.totalSavedDays || 0} days)`;
+        }
+
+        renderDailyIncomeTable();
+    } catch (e) {
+        console.error('Error fetching daily income:', e);
+    }
+}
+
+function renderDailyIncomeTable() {
+    const tbody = document.getElementById('daily-income-tbody');
+    if (!tbody) return;
+    if (!dailyIncomeRecordsCache.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:12px;">No daily net income records saved yet.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = dailyIncomeRecordsCache.map(r => {
+        const sysNet = Number(r.systemDeposits || 0) - Number(r.systemWithdrawals || 0);
+        const netColor = r.actualNetIncome >= 0 ? '#4ade80' : '#f87171';
+        return `
+            <tr>
+                <td><strong>${escapeHtml(r.dateKey)}</strong></td>
+                <td style="font-size:12px; color:#cbd5e1;">${Number(r.systemDeposits || 0).toLocaleString()} - ${Number(r.systemWithdrawals || 0).toLocaleString()} = <strong>${sysNet.toLocaleString()} B</strong></td>
+                <td style="color:#fbbf24;">${Number(r.adjustmentAmount || 0).toLocaleString()} B</td>
+                <td><strong style="color:${netColor};">${Number(r.actualNetIncome).toLocaleString()} Birr</strong></td>
+                <td style="font-size:12px; color:#cbd5e1;">${r.note ? escapeHtml(r.note) : '—'}</td>
+                <td style="white-space:nowrap;">
+                    <button type="button" onclick="editDailyIncome('${escapeHtml(r.dateKey)}')" class="action-btn-sm" style="background:rgba(56,189,248,0.18); border:1px solid rgba(56,189,248,0.4); color:#38bdf8; margin-right:4px;">✏️ Edit</button>
+                    <button type="button" onclick="deleteDailyIncome(${r.id})" class="action-btn-sm" style="background:rgba(239,68,68,0.2); border:1px solid rgba(239,68,68,0.4); color:#f87171;">🗑</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+async function saveDailyIncome() {
+    const dateKey = document.getElementById('daily-income-date')?.value || '';
+    const actualVal = document.getElementById('daily-income-actual')?.value;
+    const adjVal = document.getElementById('daily-income-adjustment')?.value;
+    const note = document.getElementById('daily-income-note')?.value || '';
+    const statusEl = document.getElementById('daily-income-status');
+
+    if (!dateKey || actualVal === '' || actualVal === undefined || isNaN(Number(actualVal))) {
+        if (statusEl) {
+            statusEl.textContent = '❌ Please select a date and enter the actual net income.';
+            statusEl.style.color = '#ef4444';
+        }
+        return;
+    }
+
+    if (statusEl) {
+        statusEl.textContent = '⏳ Saving...';
+        statusEl.style.color = '#38bdf8';
+    }
+
+    try {
+        const res = await authFetch('/api/admin/daily-income', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                dateKey,
+                actualNetIncome: Number(actualVal),
+                adjustmentAmount: adjVal !== '' ? Number(adjVal) : 0,
+                note
+            })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            if (statusEl) {
+                statusEl.textContent = `❌ ${data?.msg || 'Failed to save.'}`;
+                statusEl.style.color = '#ef4444';
+            }
+            return;
+        }
+        if (statusEl) {
+            statusEl.textContent = `✅ Saved daily net income for ${dateKey}!`;
+            statusEl.style.color = '#10b981';
+            setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3500);
+        }
+        await fetchDailyIncome();
+    } catch (e) {
+        if (statusEl) {
+            statusEl.textContent = '❌ Network error saving daily net income.';
+            statusEl.style.color = '#ef4444';
+        }
+    }
+}
+
+function editDailyIncome(dateKey) {
+    const rec = dailyIncomeRecordsCache.find(r => r.dateKey === dateKey);
+    if (!rec) return;
+    const dateEl = document.getElementById('daily-income-date');
+    const actualEl = document.getElementById('daily-income-actual');
+    const adjEl = document.getElementById('daily-income-adjustment');
+    const noteEl = document.getElementById('daily-income-note');
+    if (dateEl) dateEl.value = rec.dateKey;
+    if (actualEl) actualEl.value = rec.actualNetIncome;
+    if (adjEl) adjEl.value = rec.adjustmentAmount || 0;
+    if (noteEl) noteEl.value = rec.note || '';
+    if (actualEl) actualEl.focus();
+}
+
+async function deleteDailyIncome(id) {
+    if (!confirm('Delete this daily net income record?')) return;
+    try {
+        const res = await authFetch(`/api/admin/daily-income/${id}`, { method: 'DELETE' });
+        if (res.ok) await fetchDailyIncome();
+    } catch (e) {}
+}
+
+window.fetchDailyIncome = fetchDailyIncome;
+window.saveDailyIncome = saveDailyIncome;
+window.editDailyIncome = editDailyIncome;
+window.deleteDailyIncome = deleteDailyIncome;
 
 
 

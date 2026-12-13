@@ -2906,6 +2906,125 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
         }
     });
 
+    async function getEthioDayCashSnapshot(dateKey: string): Promise<{ systemDeposits: number; systemWithdrawals: number; systemNetFlow: number }> {
+        const dayStart = new Date(`${dateKey}T00:00:00+03:00`);
+        const dayEnd = new Date(dayStart.getTime() + 86400000);
+        const [depAgg, wdrAgg] = await Promise.all([
+            prisma.transactionRequest.aggregate({
+                where: { type: 'deposit', status: 'APPROVED', createdAt: { gte: dayStart, lt: dayEnd } },
+                _sum: { amount: true }
+            }),
+            prisma.transactionRequest.aggregate({
+                where: { type: 'withdraw', status: 'APPROVED', createdAt: { gte: dayStart, lt: dayEnd } },
+                _sum: { amount: true }
+            })
+        ]);
+        const systemDeposits = depAgg._sum.amount ? depAgg._sum.amount.toNumber() : 0;
+        const systemWithdrawals = wdrAgg._sum.amount ? wdrAgg._sum.amount.toNumber() : 0;
+        return { systemDeposits, systemWithdrawals, systemNetFlow: systemDeposits - systemWithdrawals };
+    }
+
+    function getTodayEthioDateKey(): string {
+        return new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+    }
+
+    // Daily Net Income List & Reconciliation API
+    app.get('/api/admin/daily-income', adminAuthMiddleware, async (_req, res) => {
+        try {
+            const todayKey = getTodayEthioDateKey();
+            const [records, todaySnapshot] = await Promise.all([
+                prisma.dailyIncomeRecord.findMany({ orderBy: { dateKey: 'desc' }, take: 365 }),
+                getEthioDayCashSnapshot(todayKey)
+            ]);
+            const serialized = records.map(r => ({
+                id: r.id,
+                dateKey: r.dateKey,
+                actualNetIncome: r.actualNetIncome.toNumber(),
+                systemDeposits: r.systemDeposits.toNumber(),
+                systemWithdrawals: r.systemWithdrawals.toNumber(),
+                adjustmentAmount: r.adjustmentAmount.toNumber(),
+                note: r.note || '',
+                updatedAt: r.updatedAt.toISOString()
+            }));
+            const totalActualNetIncome = serialized.reduce((sum, r) => sum + r.actualNetIncome, 0);
+            res.json({
+                success: true,
+                todayKey,
+                todaySnapshot,
+                summary: {
+                    totalSavedDays: serialized.length,
+                    totalActualNetIncome
+                },
+                records: serialized
+            });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to load daily net income records.' });
+        }
+    });
+
+    app.post('/api/admin/daily-income', adminAuthMiddleware, async (req, res) => {
+        const { dateKey, actualNetIncome, adjustmentAmount, note } = req.body || {};
+        if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey))) {
+            return res.status(400).json({ success: false, msg: 'Valid dateKey (YYYY-MM-DD) is required.' });
+        }
+        const actualNum = Number(actualNetIncome);
+        if (actualNetIncome === '' || actualNetIncome === undefined || isNaN(actualNum)) {
+            return res.status(400).json({ success: false, msg: 'Valid actualNetIncome number is required.' });
+        }
+        const adjNum = adjustmentAmount !== undefined && adjustmentAmount !== '' && !isNaN(Number(adjustmentAmount))
+            ? Number(adjustmentAmount)
+            : 0;
+        const cleanNote = note ? String(note).trim().slice(0, 500) : null;
+
+        try {
+            const snap = await getEthioDayCashSnapshot(String(dateKey));
+            const saved = await prisma.dailyIncomeRecord.upsert({
+                where: { dateKey: String(dateKey) },
+                update: {
+                    actualNetIncome: actualNum,
+                    systemDeposits: snap.systemDeposits,
+                    systemWithdrawals: snap.systemWithdrawals,
+                    adjustmentAmount: adjNum,
+                    note: cleanNote
+                },
+                create: {
+                    dateKey: String(dateKey),
+                    actualNetIncome: actualNum,
+                    systemDeposits: snap.systemDeposits,
+                    systemWithdrawals: snap.systemWithdrawals,
+                    adjustmentAmount: adjNum,
+                    note: cleanNote
+                }
+            });
+            res.json({
+                success: true,
+                record: {
+                    id: saved.id,
+                    dateKey: saved.dateKey,
+                    actualNetIncome: saved.actualNetIncome.toNumber(),
+                    systemDeposits: saved.systemDeposits.toNumber(),
+                    systemWithdrawals: saved.systemWithdrawals.toNumber(),
+                    adjustmentAmount: saved.adjustmentAmount.toNumber(),
+                    note: saved.note || '',
+                    updatedAt: saved.updatedAt.toISOString()
+                }
+            });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to save daily net income.' });
+        }
+    });
+
+    app.delete('/api/admin/daily-income/:id', adminAuthMiddleware, async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (isNaN(id)) return res.status(400).json({ success: false, msg: 'Invalid record id.' });
+        try {
+            await prisma.dailyIncomeRecord.delete({ where: { id } });
+            res.json({ success: true });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to delete daily income record.' });
+        }
+    });
+
 
     // Admin dashboard stats (totals, growth, pending)
     app.get('/api/admin/stats', adminAuthMiddleware, async (req, res) => {
@@ -3206,6 +3325,57 @@ export function startAdminServer(gameRooms: GameRooms, bot: Bot) {
             });
         } catch (e: any) {
             res.status(500).json({ success: false, msg: e?.message || 'Failed to create promo campaign.' });
+        }
+    });
+
+    app.get('/api/admin/promo-campaigns/:id/claims', adminAuthMiddleware, async (req, res) => {
+        const id = parseInt(req.params.id, 10);
+        if (isNaN(id)) return res.status(400).json({ success: false, msg: 'Invalid campaign id.' });
+        try {
+            const campaign = await prisma.promoCampaign.findUnique({ where: { id } });
+            if (!campaign) return res.status(404).json({ success: false, msg: 'Campaign not found.' });
+
+            const claims = await prisma.promoBonusClaim.findMany({
+                where: { campaignId: id },
+                orderBy: { claimedAt: 'desc' }
+            });
+
+            const userIds = Array.from(new Set(claims.map(c => c.userId)));
+            const users = userIds.length > 0
+                ? await prisma.user.findMany({
+                    where: { id: { in: userIds } },
+                    select: { id: true, firstName: true, lastName: true, username: true, phone: true }
+                })
+                : [];
+            const userMap = new Map(users.map(u => [u.id.toString(), u]));
+
+            res.json({
+                success: true,
+                campaign: {
+                    id: campaign.id,
+                    title: campaign.title,
+                    bonusAmount: campaign.bonusAmount.toNumber(),
+                    startsAt: campaign.startsAt.toISOString(),
+                    endsAt: campaign.endsAt.toISOString(),
+                    stakeFilter: campaign.stakeFilter
+                },
+                totalClaims: claims.length,
+                claims: claims.map(c => {
+                    const u = userMap.get(c.userId.toString());
+                    const fullName = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim() || 'Player';
+                    return {
+                        id: c.id,
+                        userId: c.userId.toString(),
+                        name: fullName,
+                        username: u?.username || null,
+                        phone: u?.phone || null,
+                        amount: c.amount.toNumber(),
+                        claimedAt: c.claimedAt.toISOString()
+                    };
+                })
+            });
+        } catch (e: any) {
+            res.status(500).json({ success: false, msg: e?.message || 'Failed to load campaign claims.' });
         }
     });
 
