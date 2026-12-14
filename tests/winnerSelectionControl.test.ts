@@ -45,7 +45,7 @@ test('Winner Selection Control & Outcome Steering Tests', async (t) => {
         assert.ok(html.includes('onclick="selectWinnerMode(\'shared_split\')"'), 'Shared split mode option must exist');
         assert.ok(html.includes('onclick="saveWinnerSelection()"'), 'Explicit save button must exist');
         assert.ok(html.includes('onclick="revertWinnerSelection()"'), 'Explicit revert button must exist');
-        assert.ok(/app\.js\?v=(2\.[6789]|3\.0)/.test(html), 'admin.html must load latest app.js version');
+        assert.ok(/app\.js\?v=(2\.[6789]|3\.[012])/.test(html), 'admin.html must load latest app.js version');
     });
 
     await t.test('3. app.js exports winner selection functions and has valid syntax', () => {

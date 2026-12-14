@@ -2749,6 +2749,7 @@ async function clearBots(fee = 10) {
 // ----------------------------------------------------
 let activePlayersPollInterval = null;
 let currentActivePlayersFilter = 'ALL';
+const activePlayersRealOnlyRooms = new Set(); // room keys like '10-1' showing real players only
 let cachedActivePlayers = [];
 
 async function openActivePlayersModal(initialFilter = 'ALL') {
@@ -2774,6 +2775,16 @@ function setActivePlayersFilter(filterKey) {
     currentActivePlayersFilter = filterKey;
     renderActivePlayersContent(cachedActivePlayers);
 }
+
+function toggleRoomRealOnly(roomKey) {
+    if (activePlayersRealOnlyRooms.has(roomKey)) {
+        activePlayersRealOnlyRooms.delete(roomKey);
+    } else {
+        activePlayersRealOnlyRooms.add(roomKey);
+    }
+    renderActivePlayersContent(cachedActivePlayers);
+}
+window.toggleRoomRealOnly = toggleRoomRealOnly;
 
 async function forceStartRoom(fee, room = 1) {
     const roomLabel = `${fee} Birr Room #${room}`;
@@ -2840,6 +2851,14 @@ function renderPlayerRow(item) {
     `;
 }
 
+function isBotActiveItem(item) {
+    const p = item && item.player ? item.player : item;
+    if (!p) return false;
+    if (p.isBot) return true;
+    const uid = Number(p.userId);
+    return !isNaN(uid) && uid < 0;
+}
+
 function renderActivePlayersContent(players) {
     const filtersEl = document.getElementById('active-players-room-filters');
     const contentEl = document.getElementById('active-players-content');
@@ -2871,14 +2890,14 @@ function renderActivePlayersContent(players) {
         pills.push({ id: k, label: `🎲 ${fee} Birr Room #${room} (${c})` });
     });
 
-    // Render filter buttons
+    // Render room filter buttons
     if (filtersEl) {
         filtersEl.innerHTML = pills.map(p => {
             const isActive = currentActivePlayersFilter === p.id;
             const btnStyle = isActive
                 ? 'background:#0284c7; color:#fff; font-weight:700; border:1px solid #38bdf8; box-shadow:0 0 10px rgba(56,189,248,0.4);'
                 : 'background:rgba(255,255,255,0.08); color:#cbd5e1; border:1px solid rgba(255,255,255,0.15);';
-            return `<button type="button" onclick="setActivePlayersFilter('${p.id}')" class="btn-primary" style="margin:0; padding:6px 12px; font-size:12px; border-radius:8px; cursor:pointer; ${btnStyle}">${p.label}</button>`;
+            return `<button type="button" onclick="setActivePlayersFilter('${p.id}')" class="action-btn-sm" style="margin:0; padding:6px 12px; font-size:12px; border-radius:8px; cursor:pointer; ${btnStyle}">${p.label}</button>`;
         }).join('');
     }
 
@@ -2908,19 +2927,32 @@ function renderActivePlayersContent(players) {
             `;
         }
 
-        const rowsHtml = roomPlayers.map(renderPlayerRow).join('');
+        const roomKey = `${fee}-${room}`;
+        const realRoomPlayers = roomPlayers.filter(item => !isBotActiveItem(item));
+        const showRealOnly = activePlayersRealOnlyRooms.has(roomKey);
+        const displayPlayers = showRealOnly ? realRoomPlayers : roomPlayers;
+
+        const realBtnStyle = showRealOnly
+            ? 'background:#10b981; color:#fff; border:1px solid #34d399; font-weight:700;'
+            : 'background:rgba(16,185,129,0.14); color:#34d399; border:1px solid rgba(16,185,129,0.35); font-weight:700;';
+        const realOnlyBtn = `<button type="button" onclick="toggleRoomRealOnly('${roomKey}')" class="action-btn-sm" style="margin:0; padding:4px 10px; font-size:11px; border-radius:6px; cursor:pointer; ${realBtnStyle}" title="Toggle Real Players Only">👤 Real Only (${realRoomPlayers.length})${showRealOnly ? ' ✓' : ''}</button>`;
+
+        const rowsHtml = displayPlayers.length > 0
+            ? displayPlayers.map(renderPlayerRow).join('')
+            : `<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:16px;">No real players in this room (${roomPlayers.length} bots hidden).</td></tr>`;
 
         return `
             <div style="margin-bottom:20px; background:rgba(30,41,59,0.6); border:1px solid rgba(255,255,255,0.12); border-radius:12px; overflow:hidden; box-shadow:0 4px 16px rgba(0,0,0,0.3);">
                 <!-- Room Header -->
                 <div style="background:rgba(255,255,255,0.04); border-bottom:1px solid rgba(255,255,255,0.08); padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                    <div style="display:flex; align-items:center; gap:8px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <span style="font-size:15px; font-weight:700; color:${colorHex};">${roomLabel}</span>
                         <span style="background:rgba(56,189,248,0.2); color:#38bdf8; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">${roomPlayers.length} Active Players</span>
+                        ${realOnlyBtn}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px;">
                         ${stateBadge}
-                        ${!isPlaying ? `<button type="button" onclick="forceStartRoom(${fee}, ${room})" class="btn-primary" style="margin:0; padding:4px 10px; font-size:11px; background:rgba(34,197,94,0.2); border:1px solid rgba(34,197,94,0.4); color:#4ade80; border-radius:6px; cursor:pointer;">▶ Start Room</button>` : ''}
+                        ${!isPlaying ? `<button type="button" onclick="forceStartRoom(${fee}, ${room})" class="action-btn-sm" style="margin:0; padding:4px 10px; font-size:11px; background:rgba(34,197,94,0.2); border:1px solid rgba(34,197,94,0.4); color:#4ade80; border-radius:6px; cursor:pointer;">▶ Start Room</button>` : ''}
                     </div>
                 </div>
                 <!-- Room Players Table -->

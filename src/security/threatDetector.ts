@@ -128,7 +128,7 @@ export class ThreatDetector {
      * Manually or automatically jail an IP address.
      * Automatically purges active admin sessions and pending logins for that IP.
      */
-    public jailIp(ip: string, reason: string, durationMs = this.defaultJailDurationMs, details?: string) {
+    public jailIp(ip: string, reason: string, durationMs = this.defaultJailDurationMs, details?: string, silent = false) {
         const normalized = normalizeIp(ip);
         if (!normalized) return;
 
@@ -148,8 +148,10 @@ export class ThreatDetector {
         this.jailedIps.set(normalized, info);
         console.warn(`[Security] 🚨 JAILED IP: ${normalized} | Reason: ${reason} | Duration: ${Math.round(durationMs / 60000)}m`);
 
-        // Send instant emergency alert
-        this.notifyAdminOfBan(info);
+        // Send instant emergency alert (skip for routine automated honeypot scanner hits)
+        if (!silent) {
+            this.notifyAdminOfBan(info);
+        }
     }
 
     /**
@@ -203,9 +205,10 @@ export class ThreatDetector {
 
         // 3. Auto-Jail Check
         if (existing.score >= this.threatThreshold && !this.isIpJailed(normalized)) {
-            const jailMinutes = event.type === 'HONEYPOT_HIT' ? 240 : 120; // 4 hours for honeypot, 2 hours for brute force
-            this.jailIp(normalized, `Exceeded threat score threshold (${existing.score} pts) via ${event.type}`, jailMinutes * 60 * 1000, event.details);
-        } else if (!this.isIpJailed(normalized)) {
+            const isHoneypot = event.type === 'HONEYPOT_HIT';
+            const jailMinutes = isHoneypot ? 240 : 120; // 4 hours for honeypot, 2 hours for brute force
+            this.jailIp(normalized, `Exceeded threat score threshold (${existing.score} pts) via ${event.type}`, jailMinutes * 60 * 1000, event.details, isHoneypot);
+        } else if (!this.isIpJailed(normalized) && event.type !== 'HONEYPOT_HIT') {
             // Send warning alert for high severity attempts
             this.sendWarningAlert(normalized, event);
         }

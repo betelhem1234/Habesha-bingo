@@ -16,8 +16,8 @@
   ],
   "boardShuffleSeed": 0,
   "autoReshuffle": "off",
-  "gamesSinceLastShuffle": 9280,
-  "winnerSelection": "shared_split",
+  "gamesSinceLastShuffle": 9629,
+  "winnerSelection": "house",
   "botSettings": {
     "enabled": true,
     "stake10Enabled": true,
@@ -33,8 +33,8 @@
       20
     ],
     "stake10AutoVary": true,
-    "stake10MinTarget": 350,
-    "stake10MaxTarget": 370,
+    "stake10MinTarget": 35,
+    "stake10MaxTarget": 39,
     "stake20AutoVary": false,
     "stake20MinTarget": 0,
     "stake20MaxTarget": 5
